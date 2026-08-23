@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Makar Exchange Terminal | Real-Time Market</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
+    rel="stylesheet" />
+  <link rel="stylesheet" href="/src/styles/terminal.css" />
+</head>
+
+<body>
+  <div id="app" class="terminal-container">
+    <!-- Top Header -->
+    <header class="terminal-header">
+      <div class="header-left">
+        <div class="brand-badge">
+          <div class="brand-logo">▲</div>
+          <span class="brand-name">Makar<span class="brand-highlight">CEX</span></span>
+        </div>
+        <nav class="nav-tabs">
+          <button id="tab-spot-markets" class="nav-tab-btn active">Spot Orderbook BTC-USD</button>
+          <button id="tab-pred-markets" class="nav-tab-btn">Prediction Markets</button>
+        </nav>
+        <!-- <div class="pair-selector-container"> -->
+        <!-- <button id="pair-btn" class="pair-badge">
+            <span class="pair-icon">₿</span>
+            <span id="current-pair">BTC-USD</span>
+            <span class="pair-arrow">▾</span>
+          </button> -->
+        <!-- <div id="pair-dropdown" class="pair-dropdown hidden">
+            <div class="pair-option active" data-symbol="BTC-USD">BTC-USD (Bitcoin)</div>
+          </div> -->
+        <!-- </div> -->
+        <div class="ticker-stat">
+          <span class="stat-label">Fair / Mid</span>
+          <span id="mid-price-stat" class="stat-value text-gold">$0.00</span>
+        </div>
+        <div class="ticker-stat">
+          <span class="stat-label">Best Bid</span>
+          <span id="best-bid-stat" class="stat-value text-green">$0.00</span>
+        </div>
+        <div class="ticker-stat">
+          <span class="stat-label">Best Ask</span>
+          <span id="best-ask-stat" class="stat-value text-red">$0.00</span>
+        </div>
+      </div>
+
+      <div class="header-right">
+        <div id="ws-status" class="status-pill status-disconnected">
+          <span class="status-dot"></span>
+          <span id="ws-status-text">Connecting...</span>
+        </div>
+        <div id="auth-section">
+          <button id="login-btn" class="btn btn-primary">
+            <span class="btn-icon">⚡</span> Connect Wallet
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Prediction Markets Container -->
+    <div id="pm-app-container" class="hidden"></div>
+
+    <!-- Main Grid (Spot) -->
+    <main id="spot-app-container" class="terminal-main">
+      <!-- Left / Center Column: Chart & Positions Dock -->
+      <div class="terminal-center-column">
+        <!-- Chart Section -->
+        <section class="chart-section">
+          <div class="chart-toolbar">
+            <div class="timeframe-buttons">
+              <button class="tf-btn" data-interval="1s">1s</button>
+              <button class="tf-btn" data-interval="5s">5s</button>
+              <button class="tf-btn active" data-interval="1m">1m</button>
+              <button class="tf-btn" data-interval="5m">5m</button>
+              <button class="tf-btn" data-interval="1h">1h</button>
+            </div>
+            <div class="chart-info">
+              <span id="chart-ohlc-display" class="ohlc-info">Hover over candles for OHLCV</span>
+            </div>
+          </div>
+          <div id="chart-container" class="chart-wrapper"></div>
+        </section>
+
+        <!-- Bottom: Positions & Orders Dock -->
+        <section id="positions-dock-container" class="dock-section"></section>
+      </div>
+
+      <!-- Right Column: Order Entry, Order Book & Recent Trades -->
+      <aside class="sidebar-section">
+        <!-- Order Placement Form -->
+        <div id="order-form-container"></div>
+
+        <!-- Order Book Depth (±2% Bounded) -->
+        <div class="panel orderbook-panel">
+          <div class="panel-header">
+            <div class="panel-title">
+              <span>Order Book</span>
+              <span class="panel-subtitle">±2% Depth</span>
+            </div>
+            <div class="book-depth-metric">
+              <span id="book-spread" class="spread-tag">Spread: $0.00</span>
+            </div>
+          </div>
+          <div class="orderbook-table-header">
+            <span>Price ($)</span>
+            <span class="text-right">Qty</span>
+            <span class="text-right">Total</span>
+          </div>
+          <!-- Asks (Red, Top) -->
+          <div id="asks-container" class="orderbook-rows asks-rows">
+            <div class="empty-state">No resting asks</div>
+          </div>
+          <!-- Mid Price Divider -->
+          <div class="orderbook-mid-bar">
+            <span id="book-mid-price" class="mid-price-value">$0.00</span>
+            <span id="book-mid-label" class="mid-price-label">Mid Price</span>
+          </div>
+          <!-- Bids (Green, Bottom) -->
+          <div id="bids-container" class="orderbook-rows bids-rows">
+            <div class="empty-state">No resting bids</div>
+          </div>
+        </div>
+
+        <!-- Recent Trades (Last 25) -->
+        <div class="panel trades-panel">
+          <div class="panel-header">
+            <div class="panel-title">
+              <span>Recent Trades</span>
+              <span class="panel-subtitle">Last 25 Tape</span>
+            </div>
+          </div>
+          <div class="trades-table-header">
+            <span>Time</span>
+            <span>Price ($)</span>
+            <span class="text-right">Qty</span>
+          </div>
+          <div id="trades-container" class="trades-rows">
+            <div class="empty-state">Waiting for executed trades...</div>
+          </div>
+        </div>
+      </aside>
+    </main>
+
+    <!-- Auth Modal -->
+    <div id="auth-modal" class="modal-backdrop hidden">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h3>Sign In / Connect Wallet</h3>
+          <button id="modal-close-btn" class="modal-close">&times;</button>
+        </div>
+        <div class="modal-body">
+          <div style="display: flex; flex-direction: column; gap: 12px; margin-bottom: 16px;">
+            <button id="web3auth-login-btn" class="btn btn-primary btn-block" style="padding: 12px; font-size: 14px; display: flex; align-items: center; justify-content: center; gap: 8px;">
+              <span>🌐</span> Continue with Social / Web3Auth
+            </button>
+            <button id="injected-login-btn" class="btn btn-secondary btn-block" style="padding: 12px; font-size: 14px; display: flex; align-items: center; justify-content: center; gap: 8px; border: 1px solid rgba(255,255,255,0.15);">
+              <span>🦊</span> Connect MetaMask / External Wallet
+            </button>
+          </div>
+
+          <div style="font-size: 12px; color: #8892b0; text-align: center; line-height: 1.5;">
+            Non-custodial cryptographic authentication powered by Web3Auth & ERC-4337 Smart Accounts. No API keys needed.
+          </div>
+
+          <div id="auth-feedback" class="auth-feedback hidden"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/src/main.ts"></script>
+</body>
+
+</html>

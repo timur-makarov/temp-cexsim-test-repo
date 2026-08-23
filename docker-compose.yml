@@ -1,0 +1,89 @@
+services:
+  polygon-node:
+    image: ghcr.io/foundry-rs/foundry:latest
+    container_name: polygon_local_node
+    command: anvil --host 0.0.0.0 --port 8545
+    environment:
+      - ANVIL_IP_ADDR=0.0.0.0
+      - FOUNDRY_DISABLE_NIGHTLY_WARNING=1
+    ports:
+      - "8545:8545"
+    restart: unless-stopped
+    networks:
+      - default
+
+  contract-deployer:
+    image: ghcr.io/foundry-rs/foundry:latest
+    container_name: contract_deployer
+    volumes:
+      - ./contracts:/app/contracts
+      - ./scripts:/app/scripts
+      - ./frontend/src/contracts:/app/frontend/src/contracts
+      - data:/data
+    working_dir: /app/contracts
+    entrypoint: [ "/bin/sh", "/app/scripts/deploy.sh" ]
+    environment:
+      - FOUNDRY_DISABLE_NIGHTLY_WARNING=1
+    env_file:
+      - .env
+    depends_on:
+      - polygon-node
+    networks:
+      - default
+
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: market_web
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    env_file:
+      - .env
+    volumes:
+      - ./contracts:/app/contracts:ro
+    depends_on:
+      polygon-node:
+        condition: service_started
+      contract-deployer:
+        condition: service_completed_successfully
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:8080/api/v1/health" ]
+      interval: 3s
+      timeout: 3s
+      retries: 5
+      start_period: 2s
+
+    networks:
+      - default
+      - web-proxy
+
+  market-maker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: market_maker_bot
+    restart: unless-stopped
+    command: [ "/usr/local/bin/market_maker" ]
+    environment:
+      - MARKET_URL=http://web:8080
+      - SYMBOL=BTC-USD
+      - BOTS_COUNT=3
+      - INITIAL_PRICE=60000
+      - VOLATILITY=0.02
+      - INTERVAL_MS=300
+      - RUST_LOG=info
+    depends_on:
+      web:
+        condition: service_healthy
+    networks:
+      - default
+
+networks:
+  web-proxy:
+    external: true
+  default:
+
+volumes:
+  data:
