@@ -18,11 +18,16 @@ pub struct OperatorAuth;
 impl<S: Send + Sync> FromRequestParts<S> for OperatorAuth {
     type Rejection = AppError;
 
-    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
+    fn from_request_parts(
+        parts: &mut Parts,
+        _state: &S,
+    ) -> impl std::future::Future<Output = Result<Self, Self::Rejection>> + Send {
         let expected = std::env::var(OPERATOR_KEY_ENV).unwrap_or_default();
-        let provided = parts.headers.get(OPERATOR_KEY_HEADER).map(|v| v.as_bytes());
-        check_operator_key(&expected, provided)?;
-        Ok(OperatorAuth)
+        let provided = parts
+            .headers
+            .get(OPERATOR_KEY_HEADER)
+            .map(axum::http::HeaderValue::as_bytes);
+        std::future::ready(check_operator_key(&expected, provided).map(|()| Self))
     }
 }
 
