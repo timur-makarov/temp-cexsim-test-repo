@@ -53,3 +53,5 @@
 {"v":1,"at":"2026-12-07T23:04:41Z","ticket":"4","event":"saved","via":"work","files":0,"gh_calls":3}
 {"v":1,"at":"2026-12-07T23:14:44Z","ticket":"4","event":"saved","via":"work","files":0,"gh_calls":1}
 {"v":1,"at":"2026-12-07T23:24:47Z","ticket":"4","event":"saved","via":"work","files":1,"gh_calls":1}
+{"v":1,"at":"2026-12-07T23:33:55Z","ticket":"4","event":"amended","contract":"7a773ca24f01","changed":["scope","tier"],"added_paths":["backend/src/domains/prediction_market/blockchain.rs"],"needs_approval":false,"reason":"blockchain.rs must change: the check was flaky because transactions were signed with non-canonical r/s (leading zero byte), which anvil rejects"}
+{"v":1,"at":"2026-12-07T23:33:55Z","ticket":"4","event":"accepted","by":"engine","via":"amend","tier":"PERSON","contract":"7a773ca24f01","done":"67b2011f8e81","scope_paths":["backend/src/domains/prediction_market/blockchain.rs","backend/src/domains/prediction_market/handler.rs","backend/src/domains/prediction_market/mod.rs","backend/src/domains/prediction_market/operator_auth.rs","backend/tests/e2e_prediction_markets.rs","backend/tests/testkit/**"],"kinds":["external-effect","access"],"gh_calls":2}
