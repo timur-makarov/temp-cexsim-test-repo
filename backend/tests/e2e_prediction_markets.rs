@@ -1943,3 +1943,18 @@ async fn test_resolve_requires_operator_key() {
     assert_eq!(res.status(), StatusCode::OK);
     assert_eq!(read_market_status().await, "RESOLVED");
 }
+
+#[tokio::test]
+async fn test_contract_addresses_endpoint() {
+    let (base_url, anvil, _pool) = spawn_test_server_with_anvil().await;
+
+    let res = Client::new()
+        .get(format!("{}/api/v1/prediction-markets/addresses", base_url))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let body: serde_json::Value = res.json().await.unwrap();
+    assert_eq!(body["ctfExchange"], anvil.addresses.ctf_exchange);
+    assert_eq!(body["testOracle"], anvil.addresses.test_oracle);
+}
