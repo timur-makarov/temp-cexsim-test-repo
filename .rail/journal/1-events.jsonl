@@ -1,0 +1,2 @@
+{"v":1,"at":"2026-12-07T20:38:50Z","ticket":"1","event":"requested","via":"add","channel":"session","grilled":true,"assumed":3,"agent":"claude-opus-5-5","started":"2026-12-07T20:45:00Z","drafts":0,"questions":[]}
+{"v":1,"at":"2026-12-07T20:38:50Z","ticket":"1","event":"accepted","by":"engine","via":"lint","tier":"AUTO","contract":"01c9ea79003c","done":"52fb44f65edd","scope_paths":["backend/src/domains/order/**","backend/tests/e2e_order_lifecycle.rs"],"kinds":[]}
