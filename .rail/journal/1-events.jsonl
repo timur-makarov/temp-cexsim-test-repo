@@ -92,3 +92,4 @@
 {"v":1,"at":"2026-12-07T21:20:58Z","ticket":"1","event":"step","step":"product:bots","status":"ran","result":"pass","patch_id":"ae9bdc669f46ba868067dfe4788083e0e40b8de6","detail":"1 evidence file","duration_ms":180,"ship":"6"}
 {"v":1,"at":"2026-12-07T21:21:06Z","ticket":"1","event":"step","step":"product:web","status":"ran","result":"pass","patch_id":"ae9bdc669f46ba868067dfe4788083e0e40b8de6","detail":"2 evidence files","duration_ms":7938,"ship":"6"}
 {"v":1,"at":"2026-12-07T21:21:07Z","ticket":"1","event":"shipped","patch_id":"ae9bdc669f46ba868067dfe4788083e0e40b8de6","head":"0df336214f7c","tier":"AUTO","size":56,"ship":"6","gh_calls":3}
+{"v":1,"at":"2026-12-07T21:21:11Z","ticket":"1","event":"guided","situation":"start","path":".rail/engine/guides/build.md","gh_calls":2}
