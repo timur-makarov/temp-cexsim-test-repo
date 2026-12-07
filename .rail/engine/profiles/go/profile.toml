@@ -1,0 +1,92 @@
+# The Go profile. The engine reads it each time it derives the projects of a tree: a folder that tracks a manifest
+# below is a project, with these commands, rules and paths (rail docs languages). Nothing of it is written into a
+# project's files.
+
+workspace = "go.work"                                      # its `use` lines name the modules
+manifests = ["go.mod"]                                     # file names, matched in any folder
+domains = ["proxy.golang.org", "sum.golang.org"]           # the module proxy and the checksum database
+generated = ["**/*.pb.go"]                                 # protobuf and gRPC output, left out of the size count
+migration_paths = []
+tests = ["**/*_test.go", "**/testdata/**"]
+
+# A project's commands: `setup`, and the parts of `verify`, run in the project's folder. Each part names the tool
+# it needs on the machine; `audit` runs only on a change that touches go.sum. -race needs cgo and a C compiler.
+# A module of a go.work is a project of its own with these same commands. A [[projects]] entry of the config
+# puts the repository's own commands in their place (rail docs languages). The `format` part is gofumpt, which
+# asks for all gofmt asks and more, run through golangci-lint with none of the project's settings (--no-config), so
+# no second program is installed for it; it prints what it would change and exits 1. `fix` is what Rail runs on
+# the files a change touches before the checks, and commits (rail docs languages): six linters' fixes, then the
+# same formatter. The fixes are given the packages of the touched files, never the files: golangci-lint takes named
+# files for a package outside the module, whose Go version is the newest, and `modernize` would then write code
+# the module's `go` line does not allow. What they change in the package's other files is put back.
+[[managers]]
+name = "go"
+lockfile = "go.sum"
+setup = "go mod download"
+verify = [
+  { part = "format", tool = "golangci-lint", run = "golangci-lint fmt --no-config -E gofumpt --diff ./..." },
+  { part = "lint", tool = "go", run = "go vet ./..." },
+  { part = "lint", tool = "golangci-lint", run = "golangci-lint run --allow-parallel-runners" },
+  { part = "tests", tool = "go", run = 'python3 "$RAIL_ENGINE/sensors/go_tests.py" -race ./...' },
+  { part = "audit", tool = "govulncheck", run = "govulncheck ./..." },
+]
+fix = [
+  { tool = "golangci-lint", files = ["*.go"], run = 'python3 "$RAIL_ENGINE/sensors/golangci-fix.py" {files}' },
+  { tool = "golangci-lint", files = ["*.go"], run = "golangci-lint fmt --no-config -E gofumpt {files}" },
+]
+
+[[rules]]
+id = "no-new-go-suppressions"
+files = "**/*.go"
+forbid = ["//nolint", "t.Skip("]
+fix = "Fix the cause instead of silencing the check."
+why = "the Go profile: a linter silenced, or a test skipped"
+
+# The profile's sensor (rail docs sensors): what `verify` does not ask of old code and a change should not add. It
+# runs golangci-lint with Rail's own settings (sensors/golangci.yml), never the project's: every linter but 63 of
+# layout, names, limits, taste and lists only a project has. Among them errcheck, unused, unparam, govet with all
+# its analyzers but two, staticcheck, gosec, errorlint, noctx, bodyclose and nilerr. golangci-lint has no switch
+# that makes it ignore a `//nolint`: one that names no linter or gives no reason is reported by nolintlint, and the
+# rule above refuses any new one. Test files are left out.
+[[sensors]]
+id = "go-lint"
+command = 'golangci-lint run --allow-parallel-runners -c "$RAIL_ENGINE/sensors/golangci.yml" ./...'
+tools = ["golangci-lint"]
+tests = false
+fix = "Change the code so the linter named in brackets has nothing to say; a //nolint comment is not an answer."
+
+# Semgrep, with Semgrep's own rules for Go, on the files a change touches (rail docs sensors). The rules are
+# fetched at the commit Rail's list names and are in no repository; `sensors_off = ["*-semgrep"]` switches the
+# sensor off in every language.
+# Test files are left out, as Semgrep's own list of what to skip leaves them out: a rule on how a temporary file is
+# made, or on a password written in the code, says nothing of a test.
+[[sensors]]
+id = "go-semgrep"
+command = 'python3 "$RAIL_ENGINE/sensors/semgrep_scan.py" go'
+tools = ["semgrep", "semgrep-rules"]
+tests = false
+fix = "Do what the rule's message asks."
+
+# Code a change leaves unreachable (rail docs sensors): the functions no main package and no test reaches, as
+# deadcode finds them. It compares with the base, so what was unreachable before fails nothing, and code made
+# dead by removing its last caller does. deadcode exits 0 with findings, and with an error when the packages do
+# not load, which must not read as clean.
+[[sensors]]
+id = "go-dead"
+command = 'found=$(deadcode -test ./...) || exit 2; test -z "$found" || { echo "$found"; exit 1; }'
+tools = ["deadcode"]
+compare = "base"
+fix = "Remove it, or call it from the code this ticket changes. A test that only calls it keeps dead code alive."
+
+# The lines a change adds that no test ran (rail docs sensors): the module's tests run once more with coverage on,
+# `go test -coverpkg=./...`, so a line run by any package's test counts, and a new file or package no test loads is
+# reported line by line. Comments, blank lines and lone closing braces inside a block are no code, and a main
+# package's `func main` is passed over, as no test can call it, and so is a `return ..., err` alone under its
+# `if err != nil`: it only hands an error up, and where the call cannot fail the linter still forbids dropping
+# the check. Tests that fail under coverage are no clean result.
+[[sensors]]
+id = "go-untested"
+command = 'python3 "$RAIL_ENGINE/sensors/untested_go.py"'
+tools = ["go"]
+tests = false
+fix = "Write a test that runs the line. Delete a line nothing can reach; where it has to stay (a guard the compiler or the linter asks for), keep it and say in a SENSOR comment why nothing reaches it."

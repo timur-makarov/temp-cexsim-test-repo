@@ -1,0 +1,140 @@
+# The tools Rail's own commands name: what a language profile's `setup` and `verify` run, the secret scan, and the
+# sensors that are on by default. Each is pinned to the version Rail's tests ran, and each has one way to install it
+# with no root, into ~/.local (RAIL_TOOLS_DIR names another folder). `rail provision` installs the ones a
+# repository's projects need and the machine lacks; `rail doctor` lists them (rail docs languages).
+#
+# An entry has `version` and one of:
+#   uv = "PACKAGE"       uv tool install PACKAGE==VERSION
+#   npm = "PACKAGE"      npm install -g PACKAGE@VERSION, under the tools folder
+#   go = "MODULE/PATH"   go install MODULE/PATH@vVERSION
+#   rustup = "COMPONENT" rustup component add COMPONENT, which follows the toolchain and has no version of its own
+#   file = "URL"         a release archive, checked against the sha256 its publisher gives. {version} and {asset} are
+#                        filled in; `assets` names the archive and its sha256 for each kind of machine, and `member`
+#                        is the program's path inside the archive.
+#   git = "URL"         a repository fetched at `commit`, with no history, into share/rail/NAME/COMMIT under the
+#                        tools folder: files a tool reads, which Rail's own repository must not hold. `env` names a
+#                        variable that, when set, names a folder to use in its place.
+# `probe` is a command that exits 0 when the tool is there, for a tool that is no program of its own name on PATH.
+# A tool counts as there when the program PATH finds reports the entry's version (`NAME --version`, or `go version
+# -m` for a Go program); one of another version is installed over, in the tools folder, which comes first on PATH.
+# `any_version = true` marks a package manager, which the project chooses: any version of it counts.
+# The language's own toolchain (Python, Node, Rust, Go) is not here: Rail installs none, and `rail doctor` says
+# which one a project needs. Nor is a tool a project runs from its own dependencies: pytest, oxlint, tsc.
+
+[uv]
+version = "0.11.32"
+any_version = true
+file = "https://github.com/astral-sh/uv/releases/download/{version}/uv-{asset}.tar.gz"
+member = "uv-{asset}/uv"
+[uv.assets]
+linux-x86_64 = ["x86_64-unknown-linux-gnu", "aab924fd522efd06f1c5f3b93a243864fc453132c94b2dc49f1371b528a4b967"]
+linux-aarch64 = ["aarch64-unknown-linux-gnu", "4d4fa08d95b06642e5800df6a22bd71455f23f988269e18da2847971d8c0bf31"]
+
+[gitleaks]
+version = "8.30.1"
+file = "https://github.com/gitleaks/gitleaks/releases/download/v{version}/gitleaks_{version}_{asset}.tar.gz"
+member = "gitleaks"
+[gitleaks.assets]
+linux-x86_64 = ["linux_x64", "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"]
+linux-aarch64 = ["linux_arm64", "e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080"]
+
+[ruff]
+version = "0.17.6"
+uv = "ruff"
+
+[basedpyright]
+version = "1.40.2"
+uv = "basedpyright"
+
+[pip-audit]
+version = "2.10.1"
+uv = "pip-audit"
+
+[pnpm]
+version = "10.28.0"
+any_version = true
+npm = "pnpm"
+
+# The TypeScript sensor's linter. A project's own `verify` runs the oxlint among its dependencies.
+[oxlint]
+version = "1.95.0"
+npm = "oxlint"
+
+# The TypeScript formatter: the profile's `format` part and its fix.
+[oxfmt]
+version = "0.80.0"
+npm = "oxfmt"
+# What runs oxlint's rules that need types. oxlint starts the `tsgolint` it finds on PATH.
+[oxlint-tsgolint]
+version = "7.0.2009"
+npm = "oxlint-tsgolint"
+probe = "command -v tsgolint"
+# The TypeScript sensor for dead exports, unused dependencies and import cycles.
+[fallow]
+version = "3.50.0"
+npm = "fallow"
+
+[rustfmt]
+rustup = "rustfmt"
+probe = "cargo fmt --version"
+
+[cargo-clippy]
+rustup = "clippy"
+probe = "cargo clippy --version"
+
+# The coverage tools of the toolchain, which read what `-C instrument-coverage` counted (rust-untested). They come
+# with rustup and follow the toolchain, as the format of the counts follows its LLVM.
+[llvm-tools]
+rustup = "llvm-tools"
+probe = 'test -x "$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n "s/^host: //p")/bin/llvm-cov"'
+
+[cargo-deny]
+version = "0.22.1"
+file = "https://github.com/EmbarkStudios/cargo-deny/releases/download/{version}/cargo-deny-{version}-{asset}.tar.gz"
+member = "cargo-deny-{version}-{asset}/cargo-deny"
+[cargo-deny.assets]
+linux-x86_64 = ["x86_64-unknown-linux-musl", "13f7e825e9cb811c2f8de63f29b0f45851dfb53004029f0f2501af524728364d"]
+linux-aarch64 = ["aarch64-unknown-linux-musl", "0bac0838a1653ce693e4602b8634d15ca179edd2198e438af9c35ab1c551d509"]
+
+[golangci-lint]
+version = "2.15.0"
+file = "https://github.com/golangci/golangci-lint/releases/download/v{version}/golangci-lint-{version}-{asset}.tar.gz"
+member = "golangci-lint-{version}-{asset}/golangci-lint"
+[golangci-lint.assets]
+linux-x86_64 = ["linux-amd64", "9b7fe6a6bf6334b98decf8d86b11415ea7889afdabdd1959fdce23af2a9ebcea"]
+linux-aarch64 = ["linux-arm64", "b4d8f17068b35ee6060cc2f69a16fb48740d706fbba81661c318649c114a6998"]
+
+[govulncheck]
+version = "1.10.0"
+go = "golang.org/x/vuln/cmd/govulncheck"
+
+# An import of a package the project does not declare (rail docs sensors). The sensor runs this version with the
+# Python of the project's own environment; installing it here puts it in uv's cache.
+[deptry]
+version = "0.25.1"
+uv = "deptry"
+# Dead code: vulture for Python, deadcode for Go (rail docs sensors).
+[vulture]
+version = "2.16"
+uv = "vulture"
+[deadcode]
+version = "0.53.0"
+go = "golang.org/x/tools/cmd/deadcode"
+# Security patterns in every language, with Semgrep's rules, which Rail fetches and never holds (rail docs sensors).
+[semgrep]
+version = "1.187.0"
+uv = "semgrep"
+# Semgrep's rules are under the Semgrep Rules License v1.0, which allows a project to use them on its own code and
+# forbids passing them on. So they are fetched from their owner onto each machine and are in no repository: not in
+# Rail's, and not in a project's. A new commit here is a new set of rules, and a ticket's to try first.
+[semgrep-rules]
+commit = "a5ad1714f00c9f7fde980cab0ea1d6dc6d414fd2"
+git = "https://github.com/semgrep/semgrep-rules"
+env = "RAIL_SEMGREP_RULES"
+[lizard]
+version = "1.26.1"
+uv = "lizard"
+
+[jscpd]
+version = "5.4.3"
+uv = "jscpd"

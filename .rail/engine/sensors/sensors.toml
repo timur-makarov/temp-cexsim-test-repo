@@ -1,0 +1,21 @@
+# The sensors every project has (rail docs sensors). They are on with no line in a project's config: an id in
+# `sensors_off` turns one off, and a [[sensors]] entry of the config with the same id takes its place.
+#
+# Each command runs in the ticket's worktree and reads the engine's own scripts through RAIL_ENGINE. `tools` names
+# what the command starts, for the install (rail docs languages). With `tests = false` a violation in a test
+# file fails nothing. A worker that was given each `fix` line below, and the Python profile's, by a failed ship
+# mended the code in one round, in two model runs each (rail docs sensors).
+
+[[sensors]]
+id = "duplication"
+command = 'python3 "$RAIL_ENGINE/sensors/duplication.py"'
+tools = ["jscpd"]
+tests = false
+fix = "Call the code that already does this, or move both copies into one function that both callers use."
+
+[[sensors]]
+id = "complexity"
+command = 'python3 "$RAIL_ENGINE/sensors/complexity.py"'
+tools = ["lizard"]
+tests = false
+fix = "Split the function: move a branch or a loop's body into a function with a name of its own."

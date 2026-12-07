@@ -1,0 +1,11 @@
+# What every language profile shares. The engine reads it when it derives the projects (rail docs languages).
+
+# Folders whose manifests mark no language of the project's own: vendored, installed or built code. A manifest
+# with one of these anywhere in its path is skipped.
+ignore = ["node_modules", "vendor", "target", ".venv", "dist", ".yarn"]
+
+# The secret scan rail init writes into [commands] verify, which runs after the projects' own checks: the
+# branch's own commits, never the whole history. It first asks that the base and the branch share a commit in this
+# clone: gitleaks 8.30.1 handed a range it cannot read (an unknown base, a shallow clone without the base's commit)
+# scans nothing and exits 0. Without one the scan exits 125, the exit of a check that checked nothing.
+secrets = { part = "secrets", tool = "gitleaks", run = 'git merge-base "$RAIL_BASE" HEAD >/dev/null 2>&1 || { echo "secrets: $RAIL_BASE and HEAD share no commit in this clone (an unknown base, or a shallow clone without it), so the scan would read no commit"; exit 125; }; gitleaks git --no-banner --redact -v --log-opts="$RAIL_BASE..HEAD"' }

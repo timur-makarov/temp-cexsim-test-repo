@@ -1,0 +1,8 @@
+{"typeCheckingMode": "all", "enableTypeIgnoreComments": false, "deprecateTypingAliases": false,
+ "reportUnusedCallResult": false, "reportUnusedParameter": false,
+ "reportUninitializedInstanceVariable": false,
+ "reportImportCycles": false, "reportConstantRedefinition": false, "reportPrivateUsage": false,
+ "reportImplicitStringConcatenation": false, "reportMissingSuperCall": false,
+ "reportCallInDefaultInitializer": false, "reportImplicitRelativeImport": false,
+ "reportUnsafeMultipleInheritance": false, "reportMissingTypeStubs": false,
+ "reportUnusedImport": false, "reportUnusedVariable": false}

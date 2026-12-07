@@ -1,0 +1,155 @@
+# The Python profile. The engine reads it each time it derives the projects of a tree: a folder that tracks a manifest
+# below is a project, with these commands, rules and paths (rail docs languages). Nothing of it is written into a
+# project's files.
+
+manifests = ["pyproject.toml", "setup.cfg", "requirements*.txt"]   # file names, matched in any folder
+domains = ["pypi.org", "files.pythonhosted.org"]           # the package index, for the agent's own installs
+generated = ["**/*_pb2.py", "**/*_pb2_grpc.py"]            # protobuf and gRPC output, left out of the size count
+migration_paths = ["**/alembic/versions/**"]               # Alembic's migrations
+tests = ["**/tests/**", "**/test/**", "**/test_*.py", "**/*_test.py", "**/conftest.py", "**/pytest.ini"]
+
+# A project's commands: `setup`, and the parts of `verify`, run in the project's folder. A [[projects]] entry of
+# the config puts the repository's own commands in their place. `member_setup` is the setup of a member of a uv
+# workspace, where {name} is the member's package name; it is not checked on a machine with uv.
+# The manager is the first whose lockfile is tracked beside the manifest, or at the workspace's root. With none tracked, it is the
+# first whose `without_lockfile` names a tracked file, and its commands then name that file where they name the
+# lockfile; with neither, the first manager. Each part names the tool it needs on the machine. `audit` runs only on
+# a change that touches the lockfile. basedpyright fails on its warnings too unless the project's settings say
+# otherwise, and those are matters of style (a call's result not assigned, a method not marked as an override), so
+# the types part asks for errors only. On a GitHub runner basedpyright writes annotations and then counts its
+# warnings whatever level is asked for, so the part takes GITHUB_ACTIONS out of its environment. The audit reads an export of the lockfile, which is resolved already, so pip-audit
+# is told not to resolve it (--no-deps): without that it refuses a list with no hashes, which is what a project with
+# no dependency exports. The export leaves out every member of the workspace (--no-emit-workspace): with only the
+# project itself left out, a member that uses another exports it as `-e .`, a line with no hash, and pip-audit
+# then refuses the list. ruff leaves out .rail and .claude: Rail's engine and the agent's files are
+# tracked in the project and are not its code (rail docs languages).
+# `fix` is what Rail runs on the files a change touches before the checks, and commits (rail docs languages): first
+# the safe fixes of ruff's rules, with the ruff of Rail's list and Rail's set (engine/sensors/ruff-fix.toml), for
+# the Python version the project declares; then the formatter that the `format` part checks with, so the two can't
+# disagree. The fixes run with Rail's ruff and not the project's because the set names rules by code, and a ruff
+# older than Rail's list refuses a set that names a rule it does not have; the formatter is the project's own, as
+# the check of its output is. {files} are the touched files that match `files`, by name; --force-exclude keeps the
+# project's own excludes for a file named outright.
+[[managers]]
+name = "uv"
+lockfile = "uv.lock"
+setup = "uv sync --locked"
+member_setup = "uv sync --locked --package {name}"
+verify = [
+  { part = "format", tool = "ruff", run = "uv run ruff format --check --extend-exclude .rail --extend-exclude .claude ." },
+  { part = "lint", tool = "ruff", run = "uv run ruff check --extend-exclude .rail --extend-exclude .claude ." },
+  { part = "types", tool = "basedpyright", run = "env -u GITHUB_ACTIONS uv run basedpyright --level error" },
+  { part = "tests", tool = "pytest", run = "uv run pytest -q" },
+  { part = "audit", tool = "pip-audit", run = "uv export --locked --no-emit-workspace --format requirements-txt | pip-audit --disable-pip --no-deps -r /dev/stdin" },
+]
+fix = [
+  { tool = "ruff", files = ["*.py", "*.pyi"], run = 'python3 "$RAIL_ENGINE/sensors/ruff_check.py" --fix {files}' },
+  { tool = "ruff", files = ["*.py", "*.pyi"], run = "uv run ruff format --force-exclude {files}" },
+]
+
+[[managers]]
+name = "poetry"
+lockfile = "poetry.lock"
+setup = "poetry install"
+verify = [
+  { part = "format", tool = "ruff", run = "poetry run ruff format --check --extend-exclude .rail --extend-exclude .claude ." },
+  { part = "lint", tool = "ruff", run = "poetry run ruff check --extend-exclude .rail --extend-exclude .claude ." },
+  { part = "types", tool = "basedpyright", run = "env -u GITHUB_ACTIONS poetry run basedpyright --level error" },
+  { part = "tests", tool = "pytest", run = "poetry run pytest -q" },
+  { part = "audit", tool = "pip-audit", run = "poetry export --format requirements.txt | pip-audit --disable-pip --no-deps -r /dev/stdin" },
+]
+fix = [
+  { tool = "ruff", files = ["*.py", "*.pyi"], run = 'python3 "$RAIL_ENGINE/sensors/ruff_check.py" --fix {files}' },
+  { tool = "ruff", files = ["*.py", "*.pyi"], run = "poetry run ruff format --force-exclude {files}" },
+]
+
+[[managers]]
+name = "pip"
+lockfile = "requirements.txt"
+without_lockfile = "requirements*.txt"   # a project that pins nothing still says what it installs
+setup = "python3 -m venv .venv && .venv/bin/pip install -r requirements.txt"
+verify = [
+  { part = "format", tool = "ruff", run = "ruff format --check --extend-exclude .rail --extend-exclude .claude ." },
+  { part = "lint", tool = "ruff", run = "ruff check --extend-exclude .rail --extend-exclude .claude ." },
+  { part = "types", tool = "basedpyright", run = "env -u GITHUB_ACTIONS basedpyright --level error" },
+  { part = "tests", tool = "pytest", run = ".venv/bin/python -m pytest -q" },
+  { part = "audit", tool = "pip-audit", run = "pip-audit -r requirements.txt" },
+]
+fix = [
+  { tool = "ruff", files = ["*.py", "*.pyi"], run = 'python3 "$RAIL_ENGINE/sensors/ruff_check.py" --fix {files}' },
+  { tool = "ruff", files = ["*.py", "*.pyi"], run = "ruff format --force-exclude {files}" },
+]
+
+# A rule matches part of a line, so `@pytest.mark.skip` holds `@pytest.mark.skipif(` too: a change adds no skip
+# of any kind, and a test that cannot run on a machine is left for a person to allow (`[[rules]] allow`).
+[[rules]]
+id = "no-new-python-suppressions"
+files = "**/*.py"
+forbid = ["# type: ignore", "# pyright: ignore", "@pytest.mark.skip", "@pytest.mark.xfail"]
+fix = "Fix the cause instead of silencing the check."
+why = "the Python profile: a type checker silenced, or a test skipped or expected to fail"
+
+# The profile's sensors (rail docs sensors): what `verify` does not ask of old code and a change should not add. Each
+# runs in each project's folder with the tool of Rail's list and Rail's settings, never the project's own, so a
+# ticket can't loosen them; the scripts and settings are in engine/sensors/.
+#
+# python-lint: every ruff rule less those engine/sensors/ruff-report.toml leaves out, with `--ignore-noqa` so a
+# `# noqa` hides nothing, for the Python version the project declares. The security rules are off in test files.
+[[sensors]]
+id = "python-lint"
+command = 'python3 "$RAIL_ENGINE/sensors/ruff_check.py"'
+tools = ["ruff"]
+fix = "Change the code so that the rule no longer applies; `ruff rule CODE` explains a rule and what to write instead. A `# noqa` comment hides nothing here."
+
+# python-types: basedpyright in its `all` mode less the rules engine/sensors/basedpyright.json turns off, with
+# `# type: ignore` hiding nothing, and the imports resolved from the project's environment, which its `setup`
+# made. A `# pyright:` comment that turns a rule or a file down is a finding of its own.
+[[sensors]]
+id = "python-types"
+command = 'python3 "$RAIL_ENGINE/sensors/basedpyright_check.py"'
+tools = ["basedpyright"]
+fix = "Make every type known: annotate what has none, narrow a value with isinstance before you use it, give what comes from json or an untyped library a declared type where it enters, and mark an override with @override. A `# pyright:` or `# type: ignore` comment hides nothing here."
+
+# Semgrep, with Semgrep's own rules for Python, on the files a change touches (rail docs sensors). The rules are
+# fetched at the commit Rail's list names and are in no repository; `sensors_off = ["*-semgrep"]` switches the
+# sensor off in every language.
+# Test files are left out, as Semgrep's own list of what to skip leaves them out: a rule on how a temporary file is
+# made, or on a password written in the code, says nothing of a test.
+[[sensors]]
+id = "python-semgrep"
+command = 'python3 "$RAIL_ENGINE/sensors/semgrep_scan.py" python'
+tools = ["semgrep", "semgrep-rules"]
+tests = false
+fix = "Do what the rule's message asks."
+
+# An import of a package the project does not declare, or declares for development only, or has only because
+# another package needs it (rail docs sensors): deptry, run with the Python of the project's environment. A test
+# file's imports fail nothing: the test runner is often on the machine and in no manifest.
+[[sensors]]
+id = "python-undeclared"
+command = 'python3 "$RAIL_ENGINE/sensors/deptry_check.py"'
+tools = ["uv", "deptry"]
+tests = false
+fix = "Declare the package in the project's manifest with its package manager (uv add NAME, poetry add NAME), so that the lockfile holds it too, when the manifest is inside the ticket's scope; when it is not, write the code without the package or with one the manifest declares. Never declare a package to quiet this: first see that it exists under that name and is the one you mean."
+
+# Code a change leaves with nothing referring to it (rail docs sensors): vulture's findings, less every name that
+# is written anywhere else in the repository. It compares with the base, so what was unused before fails nothing,
+# and code made dead by removing its last caller does. A test file's helpers fail nothing.
+[[sensors]]
+id = "python-dead"
+command = 'python3 "$RAIL_ENGINE/sensors/dead_python.py"'
+tools = ["vulture"]
+compare = "base"
+tests = false
+fix = "Remove it, or call it from the code this ticket changes."
+
+# The lines a change adds that the project's tests did not run (rail docs sensors): pytest once under coverage.py,
+# which uv lays over the project's environment for the run alone, with Rail's settings and none of the project's,
+# so a `# pragma: no cover` hides nothing. A line counts as run when any part of it ran; a file no test imports is
+# reported line by line. A test file's lines fail nothing.
+[[sensors]]
+id = "python-untested"
+command = 'python3 "$RAIL_ENGINE/sensors/untested_python.py"'
+tools = ["uv"]
+tests = false
+fix = "Write a test that runs the line. Delete a line nothing can reach; where it has to stay (a guard the compiler or the linter asks for), keep it and say in a SENSOR comment why nothing reaches it."

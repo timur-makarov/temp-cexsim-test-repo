@@ -1,0 +1,39 @@
+// The typescript-deps sensor's settings (rail docs sensors): dead exports and types, unused dependencies, imports of
+// a package no package.json declares, and import cycles that a change introduces. A whole file nobody imports is a dead export too: an export of such a file is
+// reported as the file. The tools a project runs from the command line and imports nowhere are no unused
+// dependency. A JSDoc tag such as @public keeps no export alive.
+{
+  "ignoreDependencies": ["oxlint", "oxfmt", "oxlint-tsgolint", "fallow", "typescript"],
+  "keepExportTags": [],
+  "duplicates": {"enabled": false},
+  "audit": {"gate": "new-only", "deadCode": true, "health": false, "dupes": false, "css": false},
+  "rules": {
+    "unused-files": "error", "unused-exports": "error", "unused-types": "error", "test-only-exports": "error",
+    "unused-dependencies": "error", "unused-dev-dependencies": "error", "unused-optional-dependencies": "error",
+    "circular-dependencies": "error", "unlisted-dependencies": "error",
+    // Everything else is off: duplication and complexity are the duplication and complexity sensors', for every
+    // language, and the other families are not this sensor's.
+    "absent-component-props": "off", "added-dependency": "off", "added-suppression": "off",
+    "boundary-violation": "off", "complexity-cognitive": "off", "complexity-crap": "off",
+    "complexity-cyclomatic": "off", "complexity-file-lines": "off", "constant-parameters": "off",
+    "coverage-gaps": "off", "css-broken-reference": "off", "css-dead-surface": "off", "css-duplicate-block": "off",
+    "css-selector-complexity": "off", "css-token-drift": "off", "deprecated-exports-in-use": "off",
+    "dev-dependencies-in-production": "off", "diverged-clone-sibling": "off", "duplicate-export-aliases": "off",
+    "duplicate-exports": "off", "duplicate-prop-shape": "off", "dynamic-segment-name-conflict": "off",
+    "empty-catalog-groups": "off", "feature-flags": "off", "introduced-clone-group": "off",
+    "invalid-client-export": "off", "misconfigured-dependency-overrides": "off", "misplaced-directive": "off",
+    "mixed-client-server-barrel": "off", "namespace-escapes": "off", "package-cycle": "off",
+    "policy-violation": "off", "private-type-leaks": "off", "prop-drilling": "off", "re-export-cycle": "off",
+    "require-suppression-reason": "off", "route-collision": "off", "security-client-server-leak": "off",
+    "security-sink": "off", "stale-suppressions": "off", "test-only-branch": "off", "test-only-dependencies": "off",
+    "thin-wrapper": "off", "type-only-dependencies": "off", "unlisted-binaries": "off",
+    "unproduced-catch-tags": "off", "unprovided-injects": "off",
+    "unrendered-components": "off", "unresolved-catalog-references": "off", "unresolved-imports": "off",
+    "unused-catalog-entries": "off", "unused-class-members": "off", "unused-component-emits": "off",
+    "unused-component-inputs": "off", "unused-component-outputs": "off", "unused-component-props": "off",
+    "unused-dependency-overrides": "off", "unused-effect-layers": "off", "unused-enum-members": "off",
+    "unused-load-data-keys": "off", "unused-namespace-members": "off", "unused-protected-class-members": "off",
+    "unused-server-actions": "off", "unused-store-members": "off", "unused-svelte-events": "off",
+    "unused-tagged-errors": "off", "weakened-tests": "off"
+  }
+}

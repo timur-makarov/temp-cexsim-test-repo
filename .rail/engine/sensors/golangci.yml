@@ -1,0 +1,127 @@
+# What Rail's Go sensor asks of new lines (rail docs sensors): every linter of golangci-lint but those below. The
+# project's own .golangci.yml is not read: the command names this file with -c, and a ticket can't loosen it.
+version: "2"
+run:
+  tests: true              # a test's use of a function keeps `unused` quiet; the engine drops findings in test files
+  relative-path-mode: wd   # name files from the folder it runs in, not from this file's
+linters:
+  default: all
+  disable:
+    # layout: the formatter's, or taste
+    - wsl_v5
+    - wsl
+    - nlreturn
+    - whitespace
+    - lll
+    - decorder
+    - grouper
+    - funcorder
+    - tagalign
+    # names, comments, docs
+    - godot
+    - godoclint
+    - godox
+    - dupword
+    - misspell
+    - varnamelen
+    - nonamedreturns
+    - errname
+    - inamedparam
+    - asciicheck
+    - tagliatelle
+    - importas
+    - embeddedstructfieldcheck
+    - nakedret
+    - dogsled
+    - iface
+    - interfacebloat
+    - testpackage
+    # limits: the complexity and duplication sensors keep these, compared with the base
+    - cyclop
+    - gocognit
+    - gocyclo
+    - funlen
+    - maintidx
+    - nestif
+    - dupl
+    - mnd
+    - goconst
+    # sampled on real projects, and mostly taste
+    - exhaustruct
+    - exhaustruct_v5
+    - paralleltest
+    - tparallel
+    - thelper
+    - revive
+    - noinlineerr
+    - wrapcheck
+    - err113
+    - gochecknoglobals
+    - gochecknoinits
+    - ireturn
+    - containedctx
+    - gocritic
+    - usestdlibvars
+    - perfsprint
+    - prealloc
+    - mirror
+    - intrange
+    - recvcheck
+    # each needs a list only the project has
+    - depguard
+    - forbidigo
+    - goheader
+    - gomoddirectives
+    - gomodguard
+    - gomodguard_v2
+    - gosmopolitan
+  settings:
+    errcheck:
+      check-type-assertions: true
+      check-blank: true
+    govet:
+      enable-all: true
+      disable:
+        - fieldalignment   # memory layout, not a mistake
+        - shadow           # none of 81 findings on real projects was a mistake
+    staticcheck:
+      checks: ["all", "-ST*", "-QF*"]   # the style and quick-fix checks are taste
+    gosec:
+      excludes:
+        - G104   # errcheck reports an unchecked error already
+        - G304   # a file named by a variable is most of what a program opens
+        # The same file by taint analysis: a path from the command line or a request. filepath.Clean does not clear
+        # it, so every command that opens the file it is given is a finding.
+        - G703
+        # A command given an argument from the command line or a request, `ls -- dir` as much as `sh -c line`: G204
+        # reports every command given a variable already, on the same line.
+        - G702
+        # A log line with a request's path, `%q` or not: only strconv.Quote clears it.
+        - G706
+        # A request to an address from the command line, the environment or a request: gosec 2.29 knows no check
+        # that clears it, so every client given its server's address is a finding.
+        - G704
+    nolintlint:
+      allow-unused: false
+      require-explanation: true
+      require-specific: true
+    unparam:
+      check-exported: false
+    usetesting:
+      os-temp-dir: true
+  exclusions:
+    generated: lax
+    rules:
+      - path: '_test\.go'
+        linters: [gosec, bodyclose, noctx, errcheck]
+issues:
+  uniq-by-line: false      # with it on, a second linter's finding on a line `unused` names is hidden
+  max-issues-per-linter: 0
+  max-same-issues: 0
+output:
+  show-stats: false
+  formats:
+    text:
+      path: stdout
+      print-issued-lines: false
+      colors: false

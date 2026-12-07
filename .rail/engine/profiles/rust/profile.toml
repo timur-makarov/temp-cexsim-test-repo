@@ -1,0 +1,78 @@
+# The Rust profile. The engine reads it each time it derives the projects of a tree: a folder that tracks a manifest
+# below is a project, with these commands, rules and paths (rail docs languages). Nothing of it is written into a
+# project's files.
+
+manifests = ["Cargo.toml"]                                 # file names, matched in any folder
+domains = ["index.crates.io", "static.crates.io"]          # crates.io's index and downloads
+generated = []                                             # build output is in target/, which is untracked
+migration_paths = []
+tests = ["**/tests/**", "**/benches/**"]                   # unit tests inside src/ files can't be told by path
+
+# A project's commands: `setup`, and the parts of `verify`, run in the project's folder. Each part names the tool
+# it needs on the machine; `audit` runs only on a change that touches the lockfile. A build always runs the
+# dependencies' build scripts and procedural macros: cargo has no switch for it. `member` is what a part runs
+# for a member of a Cargo workspace, where {name} is the member's package name; not checked on a machine with
+# cargo. A [[projects]] entry of the config puts the repository's own commands in their place (rail docs
+# languages). `fix` is what Rail runs before the checks when a change touches a file that matches `files`, and
+# commits (rail docs languages). Both steps take the whole package, and Rail puts back every file the change did not
+# touch. The first is clippy's machine-applicable fixes for the lints of the rust-lint sensor, run until they change
+# nothing and undone when their result fails the `lint` part above; then cargo fmt, with the project's settings.
+[[managers]]
+name = "cargo"
+lockfile = "Cargo.lock"
+setup = "cargo fetch --locked"
+verify = [
+  { part = "format", tool = "rustfmt", run = "cargo fmt --check", member = "cargo fmt --check -p {name}" },
+  { part = "lint", tool = "cargo-clippy", run = "cargo clippy --all-targets --locked -- -D warnings", member = "cargo clippy -p {name} --all-targets --locked -- -D warnings" },
+  { part = "tests", tool = "cargo", run = "cargo test --locked", member = "cargo test --locked -p {name}" },
+  { part = "audit", tool = "cargo-deny", run = "cargo deny check advisories" },
+]
+fix = [
+  { tool = "cargo-clippy", files = ["*.rs"], run = 'python3 "$RAIL_ENGINE/sensors/cargo-clippy.py" --fix', member = 'python3 "$RAIL_ENGINE/sensors/cargo-clippy.py" --fix -p {name}' },
+  { tool = "rustfmt", files = ["*.rs"], run = "cargo fmt", member = "cargo fmt -p {name}" },
+]
+
+[[rules]]
+id = "no-new-rust-suppressions"
+files = "**/*.rs"
+forbid = ["#[allow(", "#![allow(", "#[expect(", "#![expect(", "#[ignore"]
+fix = "Fix the cause instead of silencing the check."
+why = "the Rust profile: a lint allowed, or a test ignored"
+
+# The profile's sensor (rail docs sensors): what `verify` does not ask of old code and a change should not add.
+# Clippy's `all`, `pedantic`, `nursery` and `cargo` groups less the lints that were wrong too often, 22 lints of
+# `restriction` (unwrap, todo!, dbg!, an #[allow], unsafe without a SAFETY comment, ...) and rustc's unused code,
+# with Rail's settings (engine/sensors/cargo-clippy/). An #[allow] in the source hides none of clippy's findings.
+# Tests are built too, and may unwrap, expect, panic and print. It runs over the package of the folder it runs in,
+# and names the files from there.
+[[sensors]]
+id = "rust-lint"
+command = 'python3 "$RAIL_ENGINE/sensors/cargo-clippy.py"'
+tools = ["cargo-clippy"]
+tests = false
+fix = "Change the code as the lint's message says: return an error with `?` or handle the case instead of unwrapping, take out what was left from debugging, delete what nothing uses. An #[allow] or #[expect] is a finding of its own."
+
+# Semgrep, with Semgrep's own rules for Rust, on the files a change touches (rail docs sensors). The rules are
+# fetched at the commit Rail's list names and are in no repository; `sensors_off = ["*-semgrep"]` switches the
+# sensor off in every language.
+# Test files are left out, as Semgrep's own list of what to skip leaves them out: a rule on how a temporary file is
+# made, or on a password written in the code, says nothing of a test.
+[[sensors]]
+id = "rust-semgrep"
+command = 'python3 "$RAIL_ENGINE/sensors/semgrep_scan.py" rust'
+tools = ["semgrep", "semgrep-rules"]
+tests = false
+fix = "Do what the rule's message asks."
+
+# The lines a change adds to a package's code that its tests did not run (rail docs sensors), so that what a change
+# adds comes with a test that runs it: `cargo test` once more with rustc counting what runs in the package's own
+# crates, read with the toolchain's llvm-cov. A line inside a `#[cfg(test)]` module is a test's and is never
+# reported; a new file that no `mod` takes in is. The build goes to a target folder of its own, target/rail-untested,
+# so the first run in a checkout builds the package and its dependencies a second time. Doc tests run, and what they
+# reach counts for nothing.
+[[sensors]]
+id = "rust-untested"
+command = 'python3 "$RAIL_ENGINE/sensors/untested_rust.py"'
+tools = ["llvm-tools"]
+tests = false
+fix = "Write a test that runs the line. Delete a line nothing can reach; where it has to stay (a guard the compiler or the linter asks for), keep it and say in a SENSOR comment why nothing reaches it."

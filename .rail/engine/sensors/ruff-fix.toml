@@ -1,0 +1,20 @@
+# The safe fixes of the Python fix step (rail docs languages): every rule of ruff 0.17.6 that has a fix, less those
+# below, applied with `ruff check --fix-only --config` from engine/sensors/ruff_check.py before the project's own
+# formatter. No unsafe fix is applied.
+unsafe-fixes = false
+
+[lint]
+select = ["ALL"]
+fixable = ["ALL"]
+ignore = ["W191", "E111", "E114", "E117", "D206", "D300", "Q000", "Q001", "Q002", "Q003", "COM812", "COM819",
+          "ISC001", "E501", "W505",                    # the formatter owns these
+          "D",                                         # a docstring's text is not code
+          "TC", "FA",                                  # moving an import breaks annotations read at run time
+          "EM", "N", "ANN", "CPY", "FBT", "T20", "ERA",  # no safe fix, or churn only
+          # A style the project's own settings choose, either way: the project's own `ruff check` would then ask
+          # for the opposite of what the fix wrote. Import order and aliases, and pytest's parentheses and
+          # parametrize types.
+          "I", "ICN", "PT001", "PT006", "PT007", "PT023",
+          # A `noqa` comment is read with the project's own rules: these would drop a code of a rule this set does
+          # not run (E501), or of another linter, and the project's own check would then fail on the line.
+          "RUF100", "RUF102"]

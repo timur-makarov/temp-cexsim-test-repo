@@ -1,0 +1,20 @@
+# Read by `cargo deny check advisories`, which Rail's backend check runs whenever Cargo.lock changes.
+# These advisories were open on the dependencies when Cargo.lock was first tracked (2026-12-07). None has a fix
+# inside the versions Cargo.toml allows: each needs a major upgrade. A new advisory still fails the check.
+# Take an entry out when the upgrade that fixes it lands.
+[advisories]
+ignore = [
+    # zip 3.0.0, a build dependency of utoipa-swagger-ui 9 (zip = "^3.0"); with the vendored feature the build
+    # extracts no archive from the network
+    { id = "RUSTSEC-2026-0367", reason = "zip via utoipa-swagger-ui 9, build only; needs a utoipa-swagger-ui upgrade" },
+    { id = "RUSTSEC-2026-0368", reason = "zip via utoipa-swagger-ui 9, build only; needs a utoipa-swagger-ui upgrade" },
+    { id = "RUSTSEC-2026-0369", reason = "zip via utoipa-swagger-ui 9, build only; needs a utoipa-swagger-ui upgrade" },
+    { id = "RUSTSEC-2026-0429", reason = "zip via utoipa-swagger-ui 9, build only; needs a utoipa-swagger-ui upgrade" },
+    { id = "RUSTSEC-2026-0545", reason = "zip via utoipa-swagger-ui 9, build only; needs a utoipa-swagger-ui upgrade" },
+    { id = "RUSTSEC-2026-0548", reason = "zip via utoipa-swagger-ui 9, build only; needs a utoipa-swagger-ui upgrade" },
+    # crypto-bigint 0.5 under k256 0.13, which signs the operator's chain transactions
+    { id = "RUSTSEC-2026-0387", reason = "crypto-bigint via k256 0.13; needs a k256 upgrade" },
+    # the SQLite that sqlx 0.8 bundles through libsqlite3-sys 0.30
+    { id = "RUSTSEC-2026-0459", reason = "libsqlite3-sys 0.30 via sqlx 0.8; needs an sqlx upgrade" },
+    { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained; needs a replacement" },
+]

@@ -1,0 +1,168 @@
+# The TypeScript profile, which JavaScript gets too. The engine reads it each time it derives the projects of a tree: a
+# folder that tracks a manifest below is a project, with these commands, rules and paths (rail docs languages).
+# Nothing of it is written into a project's files.
+
+workspace = "pnpm-workspace.yaml"                          # its `packages` list names the members
+# A package.json whose `workspaces` (npm, Yarn, Bun) name members is a workspace's root too, where no
+# pnpm-workspace.yaml is beside it.
+manifests = ["package.json"]                               # file names, matched in any folder
+type_check_file = "tsconfig.json"                          # type checking is on only where one is tracked
+domains = ["registry.npmjs.org", "registry.yarnpkg.com"]   # npm's registry (npm, pnpm, Bun) and Yarn's default
+generated = []
+migration_paths = ["**/drizzle/**"]                        # Drizzle Kit's migrations
+tests = ["**/*.test.*", "**/*.spec.*", "**/__tests__/**", "**/test/**", "**/tests/**", "**/e2e/**",
+         "**/vitest.config.*", "**/playwright.config.*"]
+
+# A project's commands: `setup`, and the parts of `verify`, run in the project's folder. The manager is the first
+# whose lockfile is tracked beside the manifest, or at the workspace's root; with none, the first one. Each
+# part names the tool it needs on the machine. `types` runs only where a tsconfig.json is tracked; `audit` only on
+# a change that touches the lockfile. Installs run no dependency's lifecycle scripts. oxlint reports its default
+# rules as warnings and exits 0 on them, so the lint part runs it with --deny-warnings. `member_setup` and a
+# part's `member` are what a member of a workspace runs in its folder, where {name} is the member's package name,
+# and where they are missing the plain line works there as it is. The package at a pnpm workspace's root, where it
+# is a project, runs the lines with no filter in the root (`root_plain`): a filter that names it matches nothing,
+# and pnpm then exits 0. So each member line adds `--fail-if-no-match` (pnpm 8.15 and later; pnpm 8.0 refuses the
+# flag): a member's filter that matches nothing then fails where it ran nothing and passed. npm, run in a member's folder, installs that member only and leaves out the root's
+# devDependencies, so `npx tsc` there finds a global one; and `npm ci --workspace NAME` removes what an earlier
+# member's install put in the one node_modules the members share. So a member installs the whole workspace, from
+# its root. Yarn (2 and later; Yarn 1 skips `--immutable` and has no `yarn npm audit`) finds a binary of the
+# root's dependencies from a member only with `run -T`, and `yarn exec` runs a tool that is no dependency, from
+# PATH; the `--` keeps Yarn 1 from taking oxlint's flag. A [[projects]] entry of the config puts the repository's
+# own formatter check and scripts in their place (rail docs languages). The `format` part is oxfmt, from Rail's list and not from the project's dependencies, on the
+# code files only: with no file named it formats Markdown, JSON and YAML too. It reads the project's .oxfmtrc.json
+# where there is one. `fix` is what Rail runs on the files a change touches before the checks, and commits (rail
+# docs languages): oxlint's safe fixes with the lint sensor's rules that need no types (oxlint --fix, never
+# --fix-suggestions or --fix-dangerously), from Rail's list like the sensor, so the fix mends what the sensor
+# reports whatever oxlint the project holds; then the same formatter, on the touched files that match `files`, by
+# name.
+[[managers]]
+name = "pnpm"
+lockfile = "pnpm-lock.yaml"
+setup = "pnpm install --frozen-lockfile --ignore-scripts"
+member_setup = "pnpm install --frozen-lockfile --ignore-scripts --filter {name}... --fail-if-no-match"
+root_plain = true                                          # --filter matches no package at a workspace's root and exits 0
+verify = [
+  { part = "format", tool = "oxfmt", run = "oxfmt --check --no-error-on-unmatched-pattern '**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}' '!.rail/**' '!.claude/**'" },
+  { part = "lint", tool = "oxlint", run = "pnpm exec oxlint --deny-warnings", member = "pnpm --filter {name} --fail-if-no-match exec oxlint --deny-warnings" },
+  { part = "types", tool = "tsc", run = "pnpm exec tsc --noEmit", member = "pnpm --filter {name} --fail-if-no-match exec tsc --noEmit" },
+  { part = "tests", tool = "pnpm", run = "pnpm test", member = "pnpm --filter {name} --fail-if-no-match test" },
+  { part = "audit", tool = "pnpm", run = "pnpm audit" },
+]
+fix = [
+  { tool = "oxlint", files = ["*.ts", "*.tsx", "*.mts", "*.cts", "*.js", "*.jsx", "*.mjs", "*.cjs"], run = 'python3 "$RAIL_ENGINE/sensors/oxlint.py" --fix {files}' },
+  { tool = "oxfmt", files = ["*.ts", "*.tsx", "*.mts", "*.cts", "*.js", "*.jsx", "*.mjs", "*.cjs"], run = "oxfmt --no-error-on-unmatched-pattern {files}" },
+]
+
+[[managers]]
+name = "npm"
+lockfile = "package-lock.json"
+setup = "npm ci --ignore-scripts"
+member_setup = 'npm ci --ignore-scripts --prefix "$(npm prefix)"'
+verify = [
+  { part = "format", tool = "oxfmt", run = "oxfmt --check --no-error-on-unmatched-pattern '**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}' '!.rail/**' '!.claude/**'" },
+  { part = "lint", tool = "oxlint", run = 'PATH="$PWD/node_modules/.bin:$(npm prefix)/node_modules/.bin:$PATH" oxlint --deny-warnings' },
+  { part = "types", tool = "tsc", run = 'PATH="$PWD/node_modules/.bin:$(npm prefix)/node_modules/.bin:$PATH" tsc --noEmit' },
+  { part = "tests", tool = "npm", run = "npm test" },
+  { part = "audit", tool = "npm", run = "npm audit" },
+]
+fix = [
+  { tool = "oxlint", files = ["*.ts", "*.tsx", "*.mts", "*.cts", "*.js", "*.jsx", "*.mjs", "*.cjs"], run = 'python3 "$RAIL_ENGINE/sensors/oxlint.py" --fix {files}' },
+  { tool = "oxfmt", files = ["*.ts", "*.tsx", "*.mts", "*.cts", "*.js", "*.jsx", "*.mjs", "*.cjs"], run = "oxfmt --no-error-on-unmatched-pattern {files}" },
+]
+
+[[managers]]
+name = "yarn"
+lockfile = "yarn.lock"
+setup = "yarn install --immutable"
+verify = [
+  { part = "format", tool = "oxfmt", run = "oxfmt --check --no-error-on-unmatched-pattern '**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}' '!.rail/**' '!.claude/**'" },
+  { part = "lint", tool = "oxlint", run = "yarn exec -- oxlint --deny-warnings" },
+  { part = "types", tool = "tsc", run = "yarn tsc --noEmit", member = "yarn run -T tsc --noEmit" },
+  { part = "tests", tool = "yarn", run = "yarn test" },
+  { part = "audit", tool = "yarn", run = "yarn npm audit" },
+]
+fix = [
+  { tool = "oxlint", files = ["*.ts", "*.tsx", "*.mts", "*.cts", "*.js", "*.jsx", "*.mjs", "*.cjs"], run = 'python3 "$RAIL_ENGINE/sensors/oxlint.py" --fix {files}' },
+  { tool = "oxfmt", files = ["*.ts", "*.tsx", "*.mts", "*.cts", "*.js", "*.jsx", "*.mjs", "*.cjs"], run = "oxfmt --no-error-on-unmatched-pattern {files}" },
+]
+
+[[managers]]
+name = "bun"
+lockfile = "bun.lock"
+setup = "bun install --frozen-lockfile --ignore-scripts"
+verify = [
+  { part = "format", tool = "oxfmt", run = "oxfmt --check --no-error-on-unmatched-pattern '**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}' '!.rail/**' '!.claude/**'" },
+  { part = "lint", tool = "oxlint", run = "bunx oxlint --deny-warnings" },
+  { part = "types", tool = "tsc", run = "bunx tsc --noEmit" },
+  { part = "tests", tool = "bun", run = "bun run test" },
+]
+fix = [
+  { tool = "oxlint", files = ["*.ts", "*.tsx", "*.mts", "*.cts", "*.js", "*.jsx", "*.mjs", "*.cjs"], run = 'python3 "$RAIL_ENGINE/sensors/oxlint.py" --fix {files}' },
+  { tool = "oxfmt", files = ["*.ts", "*.tsx", "*.mts", "*.cts", "*.js", "*.jsx", "*.mjs", "*.cjs"], run = "oxfmt --no-error-on-unmatched-pattern {files}" },
+]
+
+[[rules]]
+id = "no-new-typescript-suppressions"
+files = "**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}"
+forbid = ["@ts-expect-error", "@ts-nocheck", "oxlint-disable", "biome-ignore", "fallow-ignore", "@expected-unused", ".only("]
+fix = "Fix the cause instead of silencing the check."
+why = "the TypeScript profile: a type error, a lint or a dead export silenced, or a focused test (.only) that skips the rest"
+
+# The profile's sensors (rail docs sensors): what `verify` does not ask of old code and a change should not add. Each
+# runs in each project's folder with Rail's settings in $RAIL_ENGINE/sensors/, never the project's.
+#
+# typescript-lint: oxlint of Rail's list, with tsgolint for the rules that need types (oxlint.json): those run on
+# the files the project's tsconfig.json takes in, and the rest of the rules on every other file, so a file outside
+# it is not given types it does not have. An eslint-disable comment hides nothing.
+[[sensors]]
+id = "typescript-lint"
+command = 'python3 "$RAIL_ENGINE/sensors/oxlint.py"'
+tools = ["oxlint", "oxlint-tsgolint"]
+tests = false
+fix = "Fix what the rule names: give the value a real type instead of any, await or return the promise, handle the case the empty block hides."
+
+# typescript-types: the project's own tsc, with `strict` and sixteen options more given on the command line, which
+# wins over the project's tsconfig.json. Off where no tsconfig.json is tracked, as the profile's `types` part is.
+[[sensors]]
+id = "typescript-types"
+command = 'python3 "$RAIL_ENGINE/sensors/tsc.py"'
+tests = false
+fix = "Make the code type-check under the stricter options: check for undefined where an index or an optional value may be missing, and remove what is unused."
+
+# typescript-deps: fallow of Rail's list. An export, a type or a file the change leaves with no importer, a
+# dependency it adds and never imports, a package it imports that no package.json declares, an import cycle it
+# closes. fallow compares with the base itself, so a
+# finding counts on a line the change did not touch: an export whose last import the change removed. A member of a
+# workspace is read with the whole workspace, and each project keeps the findings in its own files.
+[[sensors]]
+id = "typescript-deps"
+command = 'python3 "$RAIL_ENGINE/sensors/fallow.py"'
+tools = ["fallow"]
+compare = "tool"
+relative_to = "workspace"                                  # a member is read with its whole workspace
+fix = "Remove the export, the file or the dependency nobody uses, or the export keyword the module alone needs; declare a package the code imports with the package manager, after seeing that it exists under that name, or where the manifest is outside the ticket's scope write the code without it; break a cycle by moving what both modules share into a third."
+
+# Semgrep, with Semgrep's own rules for TypeScript and JavaScript, on the files a change touches (rail docs
+# sensors). The rules are fetched at the commit Rail's list names and are in no repository;
+# `sensors_off = ["*-semgrep"]` switches the sensor off in every language.
+# Test files are left out, as Semgrep's own list of what to skip leaves them out: a rule on how a temporary file is
+# made, or on a password written in the code, says nothing of a test.
+[[sensors]]
+id = "typescript-semgrep"
+command = 'python3 "$RAIL_ENGINE/sensors/semgrep_scan.py" typescript javascript'
+tools = ["semgrep", "semgrep-rules"]
+tests = false
+fix = "Do what the rule's message asks."
+
+# typescript-untested: the lines a change adds that no test ran. The project's `test` script runs once with coverage
+# on: the runner's own, in lcov, for vitest (whose @vitest/coverage-v8 the sensor fetches into Rail's tools folder
+# and lends to the run where the project holds no provider, changing nothing of the project), jest and bun test; for
+# any other runner in Node (node --test among them) the block ranges Node writes under NODE_V8_COVERAGE, placed on
+# the lines through Node's own type stripping or the source map Node keeps. A line with only types, comments or
+# closing brackets is never reported, and a changed file no test loads is. A test that passes without running the
+# new code says nothing about it.
+[[sensors]]
+id = "typescript-untested"
+command = 'python3 "$RAIL_ENGINE/sensors/untested_typescript.py"'
+tests = false
+fix = "Write a test that runs the line. Delete a line nothing can reach; where it has to stay (a guard the compiler or the linter asks for), keep it and say in a SENSOR comment why nothing reaches it."

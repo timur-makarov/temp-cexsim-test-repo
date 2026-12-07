@@ -1,7 +1,6 @@
 # Rust build artifacts
 target/
 **/*.rs.bk
-Cargo.lock
 
 # Frontend build & dependencies
 frontend/node_modules/
@@ -29,3 +28,4 @@ contracts/broadcast/
 .archive/
 
 data/
+.claude/worktrees/
