@@ -246,9 +246,15 @@ impl BlockchainClient {
     }
 
     /// Wait for an on-chain transaction receipt and ensure status is successful (0x1)
-    pub async fn wait_for_transaction_receipt(&self, tx_hash: &str) -> Result<serde_json::Value, String> {
+    pub async fn wait_for_transaction_receipt(
+        &self,
+        tx_hash: &str,
+    ) -> Result<serde_json::Value, String> {
         for _ in 0..60 {
-            match self.rpc_call("eth_getTransactionReceipt", json!([tx_hash])).await {
+            match self
+                .rpc_call("eth_getTransactionReceipt", json!([tx_hash]))
+                .await
+            {
                 Ok(receipt) if !receipt.is_null() => {
                     if let Some(status_str) = receipt.get("status").and_then(|s| s.as_str()) {
                         if status_str == "0x0" || status_str == "0" {
@@ -311,10 +317,16 @@ impl BlockchainClient {
                             {
                                 Ok(tx_hash_val) => {
                                     if let Some(tx_hash) = tx_hash_val.as_str() {
-                                        info!("✅ Real on-chain transaction broadcast: {}", tx_hash);
+                                        info!(
+                                            "✅ Real on-chain transaction broadcast: {}",
+                                            tx_hash
+                                        );
                                         match self.wait_for_transaction_receipt(tx_hash).await {
                                             Ok(_) => {
-                                                info!("✅ Transaction confirmed on-chain: {}", tx_hash);
+                                                info!(
+                                                    "✅ Transaction confirmed on-chain: {}",
+                                                    tx_hash
+                                                );
                                                 return Ok(tx_hash.to_string());
                                             }
                                             Err(receipt_err) => {
@@ -336,7 +348,8 @@ impl BlockchainClient {
                                         e
                                     );
                                     last_error = e;
-                                    tokio::time::sleep(Duration::from_millis(50 * (attempt + 1))).await;
+                                    tokio::time::sleep(Duration::from_millis(50 * (attempt + 1)))
+                                        .await;
                                 }
                             }
                         }
@@ -1064,7 +1077,10 @@ mod rlp_tests {
 
     #[test]
     fn scalar_drops_leading_zero_bytes() {
-        assert_eq!(rlp_encode_scalar(&[0, 0, 0x12, 0x34]), vec![0x82, 0x12, 0x34]);
+        assert_eq!(
+            rlp_encode_scalar(&[0, 0, 0x12, 0x34]),
+            vec![0x82, 0x12, 0x34]
+        );
         assert_eq!(rlp_encode_scalar(&[0, 0x05]), vec![0x05]);
         assert_eq!(rlp_encode_scalar(&[0, 0]), vec![0x80]);
         assert_eq!(rlp_encode_scalar(&[0x80, 0x01]), vec![0x82, 0x80, 0x01]);
@@ -1076,7 +1092,9 @@ mod rlp_tests {
             0xc0..=0xf7 => (1, 1 + (rlp[0] - 0xc0) as usize),
             b => {
                 let n = (b - 0xf7) as usize;
-                let len = rlp[1..=n].iter().fold(0usize, |a, x| (a << 8) | *x as usize);
+                let len = rlp[1..=n]
+                    .iter()
+                    .fold(0usize, |a, x| (a << 8) | *x as usize);
                 (1 + n, 1 + n + len)
             }
         };
@@ -1108,10 +1126,17 @@ mod rlp_tests {
             let items = list_items(&raw);
             assert_eq!(items.len(), 9);
             for scalar in [&items[7], &items[8]] {
-                assert_ne!(scalar.first(), Some(&0), "leading zero in r/s at nonce {nonce}");
+                assert_ne!(
+                    scalar.first(),
+                    Some(&0),
+                    "leading zero in r/s at nonce {nonce}"
+                );
                 saw_short |= scalar.len() < 32;
             }
         }
-        assert!(saw_short, "no nonce produced a short r or s: the test proves nothing");
+        assert!(
+            saw_short,
+            "no nonce produced a short r or s: the test proves nothing"
+        );
     }
 }

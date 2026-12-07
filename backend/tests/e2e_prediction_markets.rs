@@ -1858,7 +1858,11 @@ async fn test_resolve_requires_operator_key() {
         .unwrap();
     let create_status = create_res.status();
     let market: serde_json::Value = create_res.json().await.unwrap();
-    assert_eq!(create_status, StatusCode::CREATED, "create market: {market}");
+    assert_eq!(
+        create_status,
+        StatusCode::CREATED,
+        "create market: {market}"
+    );
     let market_id = market["id"].as_str().unwrap().to_string();
 
     let group_res = client
