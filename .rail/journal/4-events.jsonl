@@ -5,3 +5,11 @@
 {"v":1,"at":"2026-12-07T22:18:27Z","ticket":"4","event":"step","step":"setup:frontend","status":"ran","result":"pass","detail":"exit 0","duration_ms":46694}
 {"v":1,"at":"2026-12-07T22:22:35Z","ticket":"4","event":"base_checks","base":"12200ec75daa","checks":[{"command":"cd backend && cargo test --locked -p market --test e2e_prediction_markets test_resolve_requires_operator_key -- --exact 2>&1 | grep -E '^test test_resolve_requires_operator_key \\.\\.\\. ok$'","result":"red"}]}
 {"v":1,"at":"2026-12-07T22:23:16Z","ticket":"4","event":"worked","code":"VERIFY_ASSUMPTIONS","model":"claude-sonnet-5-5","effort":"medium","end":"done","minutes":0.4,"resumed":false,"agent":"claude","served":["claude-sonnet-5-5"],"cost_usd":0.1132424,"tokens":{"in":14,"out":1922,"cache_read":190744,"cache_write":18730},"turns":7,"session":"cf5dc78d-f1cb-4335-80a9-6768f26502a9","counts":{"failed":0,"not_found":0,"denied":0,"reread":0},"gh_calls":8}
+{"v":1,"at":"2026-12-07T22:23:28Z","ticket":"4","event":"step","step":"ticket-lint","status":"ran","result":"pass","patch_id":"","ship":"1"}
+{"v":1,"at":"2026-12-07T22:23:28Z","ticket":"4","event":"step","step":"assumptions","status":"ran","result":"pass","patch_id":"","ship":"1"}
+{"v":1,"at":"2026-12-07T22:23:28Z","ticket":"4","event":"step","step":"scope","status":"ran","result":"pass","patch_id":"","ship":"1"}
+{"v":1,"at":"2026-12-07T22:23:28Z","ticket":"4","event":"step","step":"rules","status":"ran","result":"pass","patch_id":"","ship":"1"}
+{"v":1,"at":"2026-12-07T22:23:28Z","ticket":"4","event":"step","step":"size","status":"ran","result":"pass","patch_id":"","detail":"size 0/600","ship":"1"}
+{"v":1,"at":"2026-12-07T22:23:28Z","ticket":"4","event":"step","step":"doc-lint","status":"ran","result":"pass","patch_id":"","ship":"1"}
+{"v":1,"at":"2026-12-07T22:23:28Z","ticket":"4","event":"step","step":"verify","status":"ran","result":"pass","patch_id":"","detail":"exit 0","duration_ms":664,"ship":"1"}
+{"v":1,"at":"2026-12-07T22:23:29Z","ticket":"4","event":"step","step":"checks","status":"ran","result":"fail","patch_id":"","detail":"cd backend && cargo test --locked -p market --test e2e_prediction_markets test_resolve_requires_operator_key -- --exact 2>&1 | grep -E '^test test_resolve_requires_operator_key \\.\\.\\. ok$': exit 1","duration_ms":492,"signature":"checks:25a6edf3ad32","ship":"1","gh_calls":5}
