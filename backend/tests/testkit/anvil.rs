@@ -130,6 +130,8 @@ impl AnvilTestServer {
                 "--rpc-url",
                 &effective_rpc,
                 "--broadcast",
+                // One transaction at a time: forge's parallel sends can leave nonce gaps that hang it.
+                "--slow",
                 "--private-key",
                 &operator_private_key,
                 "--sig",

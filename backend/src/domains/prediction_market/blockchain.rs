@@ -969,6 +969,13 @@ fn rlp_encode_u64(val: u64) -> Vec<u8> {
     rlp_encode_bytes(&bytes)
 }
 
+/// RLP of a big-endian unsigned integer: no leading zero bytes (a signature's r and s are 32 bytes
+/// wide, but about 1 in 128 of them start with 0x00, and nodes reject that as a non-canonical integer).
+fn rlp_encode_scalar(be: &[u8]) -> Vec<u8> {
+    let start = be.iter().position(|b| *b != 0).unwrap_or(be.len());
+    rlp_encode_bytes(&be[start..])
+}
+
 fn rlp_encode_list(items: &[Vec<u8>]) -> Vec<u8> {
     let total_payload_len: usize = items.iter().map(|i| i.len()).sum();
     let mut res = Vec::new();
@@ -1044,9 +1051,67 @@ pub fn sign_eip155_transaction(
         rlp_encode_u64(value),
         rlp_encode_bytes(data),
         rlp_encode_u64(v),
-        rlp_encode_bytes(&r_bytes),
-        rlp_encode_bytes(&s_bytes),
+        rlp_encode_scalar(&r_bytes),
+        rlp_encode_scalar(&s_bytes),
     ];
 
     rlp_encode_list(&signed_items)
+}
+
+#[cfg(test)]
+mod rlp_tests {
+    use super::*;
+
+    #[test]
+    fn scalar_drops_leading_zero_bytes() {
+        assert_eq!(rlp_encode_scalar(&[0, 0, 0x12, 0x34]), vec![0x82, 0x12, 0x34]);
+        assert_eq!(rlp_encode_scalar(&[0, 0x05]), vec![0x05]);
+        assert_eq!(rlp_encode_scalar(&[0, 0]), vec![0x80]);
+        assert_eq!(rlp_encode_scalar(&[0x80, 0x01]), vec![0x82, 0x80, 0x01]);
+    }
+
+    /// Splits the items of an RLP list of byte strings.
+    fn list_items(rlp: &[u8]) -> Vec<Vec<u8>> {
+        let (mut pos, end) = match rlp[0] {
+            0xc0..=0xf7 => (1, 1 + (rlp[0] - 0xc0) as usize),
+            b => {
+                let n = (b - 0xf7) as usize;
+                let len = rlp[1..=n].iter().fold(0usize, |a, x| (a << 8) | *x as usize);
+                (1 + n, 1 + n + len)
+            }
+        };
+        let mut items = Vec::new();
+        while pos < end {
+            let (start, len) = match rlp[pos] {
+                0x00..=0x7f => (pos, 1),
+                b @ 0x80..=0xb7 => (pos + 1, (b - 0x80) as usize),
+                b => {
+                    let n = (b - 0xb7) as usize;
+                    let len = rlp[pos + 1..=pos + n]
+                        .iter()
+                        .fold(0usize, |a, x| (a << 8) | *x as usize);
+                    (pos + 1 + n, len)
+                }
+            };
+            items.push(rlp[start..start + len].to_vec());
+            pos = start + len;
+        }
+        items
+    }
+
+    #[test]
+    fn signed_transaction_signature_is_canonical_for_every_nonce() {
+        let key = SigningKey::from_slice(&[7u8; 32]).unwrap();
+        let mut saw_short = false;
+        for nonce in 0..4000u64 {
+            let raw = sign_eip155_transaction(nonce, 1, 21_000, &[1u8; 20], 0, &[], 31337, &key);
+            let items = list_items(&raw);
+            assert_eq!(items.len(), 9);
+            for scalar in [&items[7], &items[8]] {
+                assert_ne!(scalar.first(), Some(&0), "leading zero in r/s at nonce {nonce}");
+                saw_short |= scalar.len() < 32;
+            }
+        }
+        assert!(saw_short, "no nonce produced a short r or s: the test proves nothing");
+    }
 }
