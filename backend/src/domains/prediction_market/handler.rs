@@ -220,7 +220,10 @@ async fn cancel_order(
 
 async fn get_contract_addresses() -> impl IntoResponse {
     match crate::config::ContractAddresses::load_dynamic() {
-        Some(addr) => (StatusCode::OK, Json(serde_json::to_value(addr).unwrap_or_default())),
+        Some(addr) => (
+            StatusCode::OK,
+            Json(serde_json::to_value(addr).unwrap_or_default()),
+        ),
         None => (
             StatusCode::SERVICE_UNAVAILABLE,
             Json(serde_json::json!({

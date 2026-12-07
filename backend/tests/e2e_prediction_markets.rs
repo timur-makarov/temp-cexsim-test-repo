@@ -1871,7 +1871,10 @@ async fn test_resolve_requires_operator_key() {
     let group_id = group["id"].as_str().unwrap().to_string();
     let winner_id = group["candidates"][0]["id"].as_str().unwrap().to_string();
 
-    let market_url = format!("{}/api/v1/prediction-markets/{}/resolve", base_url, market_id);
+    let market_url = format!(
+        "{}/api/v1/prediction-markets/{}/resolve",
+        base_url, market_id
+    );
     let group_url = format!(
         "{}/api/v1/prediction-markets/groups/{}/resolve",
         base_url, group_id
@@ -1900,7 +1903,10 @@ async fn test_resolve_requires_operator_key() {
     // Nothing was resolved.
     let read_market_status = || async {
         let m: serde_json::Value = client
-            .get(format!("{}/api/v1/prediction-markets/{}", base_url, market_id))
+            .get(format!(
+                "{}/api/v1/prediction-markets/{}",
+                base_url, market_id
+            ))
             .send()
             .await
             .unwrap()

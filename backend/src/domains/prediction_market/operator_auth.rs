@@ -20,10 +20,7 @@ impl<S: Send + Sync> FromRequestParts<S> for OperatorAuth {
 
     async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
         let expected = std::env::var(OPERATOR_KEY_ENV).unwrap_or_default();
-        let provided = parts
-            .headers
-            .get(OPERATOR_KEY_HEADER)
-            .map(|v| v.as_bytes());
+        let provided = parts.headers.get(OPERATOR_KEY_HEADER).map(|v| v.as_bytes());
         check_operator_key(&expected, provided)?;
         Ok(OperatorAuth)
     }
