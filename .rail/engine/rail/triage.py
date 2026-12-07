@@ -100,8 +100,15 @@ def then(q):
 
 
 def stopped(events, patch_id):
-    """The questions about this patch whose answer stops the change, or holds it for a person."""
-    return [q for q in asked(events) if _at_ship(q) and q.get("patch_id") == patch_id and then(q) in (STOP, WAIT)]
+    """The questions about this patch whose answer stops the change, or holds it for a person, and still stands:
+    as at the ship (raise_at_ship), an amend of the contract after the answer ends it, and so does a later question
+    about the same fact. An amend that changes only the ticket leaves the patch what it was."""
+    amended = max((i for i, e in enumerate(events) if e.get("event") == "amended"), default=-1)
+    last = {}
+    for q in asked(events):
+        if _at_ship(q) and q.get("patch_id") == patch_id:
+            last[(q.get("type"), q.get("key"))] = q
+    return [q for q in last.values() if then(q) in (STOP, WAIT) and q["answer"]["at_index"] > amended]
 
 
 def waiting(events):
