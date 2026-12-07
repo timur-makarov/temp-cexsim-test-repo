@@ -1,0 +1,37 @@
+{
+  "schema": "review/v1",
+  "ticket": "4",
+  "runs": [
+    {
+      "run": 1,
+      "role": "review",
+      "patch_id": "7a534479112e15a7e1dfe4465c4796795edce925",
+      "head": "ed3cd31c0bb4",
+      "at": "2026-12-07T23:53:10Z",
+      "model": "claude-opus-5-5",
+      "cost_usd": 0.428382,
+      "tokens": {
+        "in": 12,
+        "out": 2991,
+        "cache_read": 187650,
+        "cache_write": 41373
+      },
+      "summary": "I read the whole diff against the Done Contract. I ran the lib unit tests (9 passed: operator_auth, the RLP scalar and the operator-tx retry mock), and I ran the contract check against a real anvil (test_resolve_requires_operator_key ... ok). The extractor runs before the Json body. A wrong or missing key gets AppError::Unauthorized, an empty or unset key gets Forbidden, and both use the API's usual error body. The key is compared through SHA3 digests with no early exit, so the time does not depend on the key. The variable is read in the domain, not in config.rs. I grepped for other ways to resolve: only the two handlers call service.resolve_market and resolve_market_group, and no test, script, Rail check or doc outside the frontend (out of scope) calls a resolve endpoint. The fix to the r/s RLP encoding is correct: there are no leading zeros, and an empty value gives 0x80. eip712.rs only parses signatures, so it does not have the same bug. The contract amend only added blockchain.rs to the scope and weakened no check. I found nothing to report.",
+      "findings": [],
+      "kinds": [
+        {
+          "kind": "access",
+          "file": "backend/src/domains/prediction_market/operator_auth.rs",
+          "line": 18,
+          "why": "Adds a new credential, the X-Operator-Key header checked against OPERATOR_API_KEY, that gates both resolve endpoints. Without it the endpoints answer 401, and they answer 403 when the server has no key."
+        },
+        {
+          "kind": "external-effect",
+          "file": "backend/src/domains/prediction_market/blockchain.rs",
+          "line": 1067,
+          "why": "Changes the encoding of the r/s signature values in the raw transactions the operator key signs and broadcasts on chain."
+        }
+      ]
+    }
+  ]
+}
