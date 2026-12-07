@@ -9,9 +9,8 @@ use tracing::info;
 use market::config::ContractAddresses;
 use market::domains::prediction_market::BlockchainClient;
 
-/// The value of `OPERATOR_API_KEY` for the test server; resolve requests send it as `X-Operator-Key`.
-#[allow(dead_code)]
-pub const TEST_OPERATOR_API_KEY: &str = "test-operator-key";
+/// The value of `OPERATOR_API_KEY` the harness sets for the test server; tests read it from the env.
+const TEST_OPERATOR_API_KEY: &str = "test-operator-key";
 
 static ANVIL_INSTANCE: OnceCell<Arc<AnvilTestServer>> = OnceCell::const_new();
 

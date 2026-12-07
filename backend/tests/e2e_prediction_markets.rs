@@ -12,7 +12,12 @@ use uuid::Uuid;
 use market::domains::prediction_market::dto::EIP712OrderPayload;
 use market::domains::prediction_market::eip712::{eth_address_from_key, sign_order_payload};
 use market::domains::prediction_market::model::OrderSide;
-use testkit::{spawn_test_server_with_anvil, TEST_OPERATOR_API_KEY};
+use testkit::spawn_test_server_with_anvil;
+
+/// The operator key the harness exported for the test server.
+fn operator_key() -> String {
+    std::env::var("OPERATOR_API_KEY").expect("harness sets OPERATOR_API_KEY")
+}
 
 struct TestAccount {
     signing_key: SigningKey,
@@ -491,7 +496,7 @@ async fn test_cross_outcome_mint_on_match_blockchain_verification() {
             "{}/api/v1/prediction-markets/{}/resolve",
             base_url, market_id
         ))
-        .header("X-Operator-Key", TEST_OPERATOR_API_KEY)
+        .header("X-Operator-Key", operator_key())
         .json(&json!({ "outcome": "YES" }))
         .send()
         .await
@@ -789,7 +794,7 @@ async fn test_market_group_resolution_and_flush() {
             "{}/api/v1/prediction-markets/groups/{}/resolve",
             base_url, group_id
         ))
-        .header("X-Operator-Key", TEST_OPERATOR_API_KEY)
+        .header("X-Operator-Key", operator_key())
         .json(&json!({
             "winning_candidate_id": cand_a_id
         }))
@@ -1294,7 +1299,7 @@ async fn test_market_group_full_trading_and_settlement_lifecycle() {
             "{}/api/v1/prediction-markets/groups/{}/resolve",
             base_url, group_id
         ))
-        .header("X-Operator-Key", TEST_OPERATOR_API_KEY)
+        .header("X-Operator-Key", operator_key())
         .json(&json!({ "winning_candidate_id": brazil_id }))
         .send()
         .await
@@ -1930,7 +1935,7 @@ async fn test_resolve_requires_operator_key() {
     // The right key resolves the market.
     let res = client
         .post(&market_url)
-        .header("X-Operator-Key", TEST_OPERATOR_API_KEY)
+        .header("X-Operator-Key", operator_key())
         .json(&market_body)
         .send()
         .await
