@@ -47,3 +47,4 @@
 {"v":1,"at":"2026-12-07T21:54:43Z","ticket":"2","event":"step","step":"product:web","status":"ran","result":"pass","patch_id":"f7c5769dbb379f28dbb4aad152a478cb6166c568","detail":"2 evidence files","duration_ms":5001,"ship":"2"}
 {"v":1,"at":"2026-12-07T21:54:45Z","ticket":"2","event":"shipped","patch_id":"f7c5769dbb379f28dbb4aad152a478cb6166c568","head":"037fabacab09","tier":"PERSON","size":6,"ship":"2","gh_calls":3}
 {"v":1,"at":"2026-12-07T21:55:11Z","ticket":"2","event":"step","step":"review","status":"ran","result":"pass","patch_id":"f7c5769dbb379f28dbb4aad152a478cb6166c568","detail":"run 1: 0 blocking, 0 findings","duration_ms":23012,"cost_usd":0.2089668,"tokens":{"in":12,"out":2096,"cache_read":115754,"cache_write":17981},"gh_calls":2}
+{"v":1,"at":"2026-12-07T22:47:17Z","ticket":"2","event":"step","step":"rebase","status":"ran","result":"pass","patch_id":"f7c5769dbb379f28dbb4aad152a478cb6166c568","detail":"onto main","gh_calls":11}
