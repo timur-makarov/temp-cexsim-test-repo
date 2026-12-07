@@ -1,0 +1,31 @@
+{
+  "schema": "review/v1",
+  "ticket": "2",
+  "runs": [
+    {
+      "run": 1,
+      "role": "review",
+      "patch_id": "f7c5769dbb379f28dbb4aad152a478cb6166c568",
+      "head": "a96545b69b6f",
+      "at": "2026-12-07T21:55:11Z",
+      "model": "claude-opus-5-5",
+      "cost_usd": 0.2089668,
+      "tokens": {
+        "in": 12,
+        "out": 2096,
+        "cache_read": 115754,
+        "cache_write": 17981
+      },
+      "summary": "I ran the Done Contract grep check and it passes. tomllib parses .rail/config.toml and reads sensors_off as ['rust-untested']. I also read merged() in .rail/engine/rail/sensors.py: sensors_off filters the profile sensors as well as Rail's own, so it does turn off the Rust profile's rust-untested. Since the setup commit, only the sensors_off line and four new comment lines have changed in config.toml. The comment says why the sensor is off and when it comes back. The amend after acceptance only added explanation and weakened no check. I found nothing to report.",
+      "findings": [],
+      "kinds": [
+        {
+          "kind": "controls",
+          "file": ".rail/config.toml",
+          "line": 14,
+          "why": "Turns off Rail's rust-untested sensor, so ship and CI stop checking test coverage of added Rust lines until someone turns it back on."
+        }
+      ]
+    }
+  ]
+}

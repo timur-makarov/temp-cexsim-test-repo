@@ -11,8 +11,12 @@ person_paths = [".rail/bin/**", ".rail/engine/**", ".rail/config.toml", ".rail/s
 migration_paths = ["**/migrations/**"]    # the kind data-loss; tickets touching them need reversibility and rollback
 approve_contract = []                     # reader: add, next and amend. Kind ids (rail docs kinds): a PERSON ticket of one
                                           # waits for a person to approve its contract before the build. Empty: none does
-sensors_off = []                          # reader: ship and CI. Ids of Rail's own sensors to turn off (rail docs sensors):
+sensors_off = ["rust-untested"]           # reader: ship and CI. Ids of Rail's own sensors to turn off (rail docs sensors):
                                           # duplication, complexity, python-lint, typescript-lint, rust-lint, go-lint; "*" is all
+# rust-untested is off: it runs `cargo test --locked -p market`, every test target, so it runs the e2e tests
+# (tests/e2e_prediction_markets.rs) that the backend's verify leaves out: they are flaky (a nonce race), need anvil
+# on port 8545 and rewrite the tracked addresses.json files. It comes back once those e2e tests are reliable and
+# isolated, or once the sensor can run only the tests verify runs.
 
 [kinds]                                   # reader: add, amend and ship. A ticket whose scope or changed files match is
                                           # PERSON. Each key is a kind's id (rail docs kinds), each value its paths here
