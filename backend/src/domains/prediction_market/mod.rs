@@ -3,6 +3,7 @@ pub mod dto;
 pub mod eip712;
 pub mod handler;
 pub mod model;
+pub mod operator_auth;
 pub mod orderbook;
 pub mod repo;
 pub mod service;

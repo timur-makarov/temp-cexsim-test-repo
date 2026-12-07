@@ -13,6 +13,7 @@ use super::dto::{
     PlacePredictionOrderRequest, RedeemPositionsRequest, ResolveGroupMarketRequest,
     ResolveMarketRequest,
 };
+use super::operator_auth::OperatorAuth;
 use super::service::PredictionMarketService;
 use crate::error::AppError;
 
@@ -118,7 +119,10 @@ async fn list_market_groups(
     Ok((StatusCode::OK, Json(res)))
 }
 
+/// Resolve a market group. Requires the header `X-Operator-Key` (equal to `OPERATOR_API_KEY`):
+/// 401 when it is missing or wrong, 403 when the server has no `OPERATOR_API_KEY`.
 async fn resolve_market_group(
+    _auth: OperatorAuth,
     State(service): State<Arc<PredictionMarketService>>,
     Path(id): Path<Uuid>,
     Json(req): Json<ResolveGroupMarketRequest>,
@@ -148,7 +152,10 @@ async fn get_orderbook(
     Ok((StatusCode::OK, Json(res)))
 }
 
+/// Resolve a market. Requires the header `X-Operator-Key` (equal to `OPERATOR_API_KEY`):
+/// 401 when it is missing or wrong, 403 when the server has no `OPERATOR_API_KEY`.
 async fn resolve_market(
+    _auth: OperatorAuth,
     State(service): State<Arc<PredictionMarketService>>,
     Path(id): Path<Uuid>,
     Json(req): Json<ResolveMarketRequest>,

@@ -12,7 +12,7 @@ use uuid::Uuid;
 use market::domains::prediction_market::dto::EIP712OrderPayload;
 use market::domains::prediction_market::eip712::{eth_address_from_key, sign_order_payload};
 use market::domains::prediction_market::model::OrderSide;
-use testkit::spawn_test_server_with_anvil;
+use testkit::{spawn_test_server_with_anvil, TEST_OPERATOR_API_KEY};
 
 struct TestAccount {
     signing_key: SigningKey,
@@ -491,6 +491,7 @@ async fn test_cross_outcome_mint_on_match_blockchain_verification() {
             "{}/api/v1/prediction-markets/{}/resolve",
             base_url, market_id
         ))
+        .header("X-Operator-Key", TEST_OPERATOR_API_KEY)
         .json(&json!({ "outcome": "YES" }))
         .send()
         .await
@@ -788,6 +789,7 @@ async fn test_market_group_resolution_and_flush() {
             "{}/api/v1/prediction-markets/groups/{}/resolve",
             base_url, group_id
         ))
+        .header("X-Operator-Key", TEST_OPERATOR_API_KEY)
         .json(&json!({
             "winning_candidate_id": cand_a_id
         }))
@@ -1292,6 +1294,7 @@ async fn test_market_group_full_trading_and_settlement_lifecycle() {
             "{}/api/v1/prediction-markets/groups/{}/resolve",
             base_url, group_id
         ))
+        .header("X-Operator-Key", TEST_OPERATOR_API_KEY)
         .json(&json!({ "winning_candidate_id": brazil_id }))
         .send()
         .await
@@ -1827,4 +1830,105 @@ async fn rpc_call(url: &str, method: &str, params: serde_json::Value) -> serde_j
         .await
         .unwrap();
     res["result"].clone()
+}
+
+#[tokio::test]
+async fn test_resolve_requires_operator_key() {
+    let (base_url, anvil, _pool) = spawn_test_server_with_anvil().await;
+    let client = Client::new();
+
+    // A binary market and a market group, both open.
+    let create_res = client
+        .post(format!("{}/api/v1/prediction-markets", base_url))
+        .json(&json!({
+            "title": "Operator-only resolution",
+            "category": "Crypto",
+            "description": "Only the operator may resolve.",
+            "oracle_address": anvil.addresses.test_oracle,
+            "question_id": format!("0x{}", hex::encode(Uuid::new_v4().as_bytes())),
+            "end_date": Utc::now().to_rfc3339()
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(create_res.status(), StatusCode::CREATED);
+    let market: serde_json::Value = create_res.json().await.unwrap();
+    let market_id = market["id"].as_str().unwrap().to_string();
+
+    let group_res = client
+        .post(format!("{}/api/v1/prediction-markets/groups", base_url))
+        .json(&json!({
+            "title": "Operator-only group",
+            "category": "Politics",
+            "description": "Only the operator may resolve.",
+            "candidates": [{ "name": "A" }, { "name": "B" }]
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(group_res.status(), StatusCode::CREATED);
+    let group: serde_json::Value = group_res.json().await.unwrap();
+    let group_id = group["id"].as_str().unwrap().to_string();
+    let winner_id = group["candidates"][0]["id"].as_str().unwrap().to_string();
+
+    let market_url = format!("{}/api/v1/prediction-markets/{}/resolve", base_url, market_id);
+    let group_url = format!(
+        "{}/api/v1/prediction-markets/groups/{}/resolve",
+        base_url, group_id
+    );
+    let market_body = json!({ "outcome": "YES" });
+    let group_body = json!({ "winning_candidate_id": winner_id });
+
+    // No header, then a wrong key: 401 with the API's error body, on both endpoints.
+    for (url, body) in [(&market_url, &market_body), (&group_url, &group_body)] {
+        let res = client.post(url).json(body).send().await.unwrap();
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+        let err: serde_json::Value = res.json().await.unwrap();
+        assert_eq!(err["status"], 401);
+        assert_eq!(err["code"], "UNAUTHORIZED");
+
+        let res = client
+            .post(url)
+            .header("X-Operator-Key", "not-the-operator-key")
+            .json(body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    // Nothing was resolved.
+    let read_market_status = || async {
+        let m: serde_json::Value = client
+            .get(format!("{}/api/v1/prediction-markets/{}", base_url, market_id))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        m["status"].as_str().unwrap().to_string()
+    };
+    assert_eq!(read_market_status().await, "OPEN");
+    let groups: Vec<serde_json::Value> = client
+        .get(format!("{}/api/v1/prediction-markets/groups", base_url))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let g = groups.iter().find(|g| g["id"] == group["id"]).unwrap();
+    assert_eq!(g["status"], "OPEN");
+
+    // The right key resolves the market.
+    let res = client
+        .post(&market_url)
+        .header("X-Operator-Key", TEST_OPERATOR_API_KEY)
+        .json(&market_body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(read_market_status().await, "RESOLVED");
 }

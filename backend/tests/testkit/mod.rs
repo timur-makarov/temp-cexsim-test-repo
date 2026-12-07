@@ -1,6 +1,6 @@
 pub mod anvil;
 #[allow(unused_imports)]
-pub use anvil::{spawn_test_server_with_anvil, AnvilTestServer};
+pub use anvil::{spawn_test_server_with_anvil, AnvilTestServer, TEST_OPERATOR_API_KEY};
 
 use axum::http::StatusCode;
 use market::create_app;
