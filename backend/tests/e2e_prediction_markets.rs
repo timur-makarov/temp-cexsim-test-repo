@@ -1856,8 +1856,9 @@ async fn test_resolve_requires_operator_key() {
         .send()
         .await
         .unwrap();
-    assert_eq!(create_res.status(), StatusCode::CREATED);
+    let create_status = create_res.status();
     let market: serde_json::Value = create_res.json().await.unwrap();
+    assert_eq!(create_status, StatusCode::CREATED, "create market: {market}");
     let market_id = market["id"].as_str().unwrap().to_string();
 
     let group_res = client
@@ -1871,8 +1872,9 @@ async fn test_resolve_requires_operator_key() {
         .send()
         .await
         .unwrap();
-    assert_eq!(group_res.status(), StatusCode::CREATED);
+    let group_status = group_res.status();
     let group: serde_json::Value = group_res.json().await.unwrap();
+    assert_eq!(group_status, StatusCode::CREATED, "create group: {group}");
     let group_id = group["id"].as_str().unwrap().to_string();
     let winner_id = group["candidates"][0]["id"].as_str().unwrap().to_string();
 
