@@ -102,6 +102,7 @@ impl AnvilTestServer {
                 .arg(&deploy_script)
                 .env("POLYGON_RPC_URL", &effective_rpc)
                 .env("OPERATOR_PRIVATE_KEY", &operator_private_key)
+                .env("OPERATOR_ADDR", &operator_address)
                 .current_dir(&workspace_root)
                 .status()
                 .map_err(|e| format!("Failed to run deploy.sh: {}", e))?;

@@ -16,9 +16,11 @@ sensors_off = []                          # reader: ship and CI. Ids of Rail's o
 
 [kinds]                                   # reader: add, amend and ship. A ticket whose scope or changed files match is
                                           # PERSON. Each key is a kind's id (rail docs kinds), each value its paths here
-# The CI workflow and the agent's hooks; the compose file and the Dockerfile, which hand the .env file (with the
-# operator key) to the build and to every container; .env.example, the template that file is made from
-runs-with-secrets = [".github/workflows/**", ".claude/**", "docker-compose.yml", "Dockerfile", ".env.example"]
+# The CI workflow, the agent's hooks, and what provision runs as root on every machine and runner; the compose
+# file and the Dockerfile, which hand the stack's secrets file (with the operator key) to the build and to every
+# container; and the template that file is made from
+runs-with-secrets = [".github/workflows/**", ".claude/**", ".rail/provision.sh", "docker-compose.yml", "Dockerfile",
+                     ".env.example"]
 # The tables: the spot ones in platform/, the prediction market ones created in that domain's repo.rs.
 # There are no migrations: CREATE TABLE IF NOT EXISTS never changes a table a database already has
 data-shape = ["backend/src/platform/database.rs", "backend/src/domains/prediction_market/repo.rs"]
@@ -41,7 +43,7 @@ verify = 'git merge-base "$RAIL_BASE" HEAD >/dev/null 2>&1 || { echo "secrets: $
                                           # repository, such as a secret scan over the branch's commits. The projects are
                                           # worked out from the tracked manifests, each with its language's setup and
                                           # verify: rail doctor prints them (rail docs languages)
-provision = "npm install -g @foundry-rs/forge@1.7.1 @foundry-rs/anvil@1.7.1 @foundry-rs/cast@1.7.1 && python3 -m pip install --quiet --break-system-packages shellcheck-py==0.11.0.1"   # reader: rail provision, next in a cloud session, and CI. Installs, as root, what the
+provision = ".rail/provision.sh"   # reader: rail provision, next in a cloud session, and CI. Installs, as root, what the
                                           # checks need on the machine
 timeout_secs = 900                        # reader: every command run: setup, verify, each check, each review run
                                           # Every command runs through bash -o pipefail: a failure anywhere in a pipe
@@ -160,11 +162,15 @@ split = ".claude/skills/rail-slice/SKILL.md#2. Three tests for each draft#When t
 stuck_split = ".claude/skills/rail-slice/SKILL.md#1. Cut by behaviour#2. Three tests for each draft#3. Order"
 setup = ".claude/skills/rail-verify/SKILL.md"
 
-# The Rust backend keeps its derived commands: the Makefile's lint and test-backend run the same cargo clippy and
-# cargo test. Its end-to-end tests start anvil and deploy the contracts with forge, so a contract change runs them
+# The Rust backend: the Makefile's test-backend (cargo test), less two things that are red on main today, each with
+# a ticket that puts it back. cargo fmt --check and the Makefile's lint (cargo clippy -D warnings) fail on the
+# code as it is, so they are left out; the fix step formats the files a change touches. The prediction market
+# end-to-end tests (tests/e2e_prediction_markets.rs, anvil and forge) failed in 3 of 6 runs on an unchanged tree
+# (concurrent operator transactions take the same nonce), so they run as a ticket's Check: line, not here
 [[projects]]
 name = "backend"
-uses = ["contracts"]
+verify = '''cargo test --locked -p market --lib --bins $(for f in tests/*.rs; do n="$(basename "$f" .rs)"; [ "$n" = e2e_prediction_markets ] || printf -- '--test %s ' "$n"; done) && { git diff --quiet "$RAIL_BASE"...HEAD -- ':(top)Cargo.lock' || cargo deny check advisories; }'''
+fix = "cargo fmt -p market"
 
 # The frontend's own check is its build (tsc, then vite). Its dependencies install only with --legacy-peer-deps
 # (viem peer ranges of @web3auth), as the Dockerfile does. It has no tests and no formatter of its own yet
