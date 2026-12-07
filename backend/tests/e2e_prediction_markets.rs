@@ -195,7 +195,10 @@ async fn test_smart_account_deployment_endpoint() {
     let owner = TestAccount::new_random();
 
     let deploy_res = client
-        .post(format!("{}/api/v1/prediction-markets/account/deploy", base_url))
+        .post(format!(
+            "{}/api/v1/prediction-markets/account/deploy",
+            base_url
+        ))
         .json(&json!({ "owner": owner.address }))
         .send()
         .await
@@ -484,7 +487,10 @@ async fn test_cross_outcome_mint_on_match_blockchain_verification() {
 
     // 7. Resolve market on-chain to YES
     let resolve_res = client
-        .post(format!("{}/api/v1/prediction-markets/{}/resolve", base_url, market_id))
+        .post(format!(
+            "{}/api/v1/prediction-markets/{}/resolve",
+            base_url, market_id
+        ))
         .json(&json!({ "outcome": "YES" }))
         .send()
         .await
@@ -493,7 +499,10 @@ async fn test_cross_outcome_mint_on_match_blockchain_verification() {
 
     // 8. User YES redeems winning positions on-chain
     let redeem_res = client
-        .post(format!("{}/api/v1/prediction-markets/positions/redeem", base_url))
+        .post(format!(
+            "{}/api/v1/prediction-markets/positions/redeem",
+            base_url
+        ))
         .json(&json!({
             "condition_id": condition_id,
             "user_address": user_yes.address,
@@ -1113,7 +1122,12 @@ async fn test_market_group_full_trading_and_settlement_lifecycle() {
     let user_d = TestAccount::new_random();
 
     // 1. Fund users with 1,000 MakarCoins on-chain
-    for u in [&user_a.address, &user_b.address, &user_c.address, &user_d.address] {
+    for u in [
+        &user_a.address,
+        &user_b.address,
+        &user_c.address,
+        &user_d.address,
+    ] {
         let res = client
             .post(format!("{}/api/v1/prediction-markets/faucet", base_url))
             .json(&json!({ "recipient": u, "amount": 1000 }))
@@ -1363,7 +1377,11 @@ async fn test_secondary_market_direct_match_and_outcome_balance_guard() {
     let user_unheld = TestAccount::new_random();
     let user_buyer = TestAccount::new_random();
 
-    for u in [&user_seller.address, &user_minter.address, &user_buyer.address] {
+    for u in [
+        &user_seller.address,
+        &user_minter.address,
+        &user_buyer.address,
+    ] {
         let _ = client
             .post(format!("{}/api/v1/prediction-markets/faucet", base_url))
             .json(&json!({ "recipient": u, "amount": 1000 }))
@@ -1754,4 +1772,59 @@ async fn test_prediction_market_input_validations_and_limits() {
         .await
         .unwrap();
     assert_eq!(res_group_empty_candidate.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn test_anvil_harness_is_isolated() {
+    use testkit::AnvilTestServer;
+
+    let tracked = |rel: &str| {
+        std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("..")
+                .join(rel),
+        )
+        .unwrap()
+    };
+    let contracts_before = tracked("contracts/addresses.json");
+    let frontend_before = tracked("frontend/src/contracts/addresses.json");
+
+    let (a, b) = tokio::join!(AnvilTestServer::start(), AnvilTestServer::start());
+    let (a, b) = (a.expect("first chain"), b.expect("second chain"));
+
+    assert_ne!(a.rpc_url, b.rpc_url, "chains must not share an RPC node");
+    for chain in [&a, &b] {
+        assert!(!chain.addresses.ctf_exchange.is_empty());
+        let code = rpc_call(
+            &chain.rpc_url,
+            "eth_getCode",
+            json!([chain.addresses.ctf_exchange, "latest"]),
+        )
+        .await;
+        let code = code.as_str().unwrap_or("0x");
+        assert!(
+            code.len() > 2,
+            "ctf_exchange has no code on {}",
+            chain.rpc_url
+        );
+    }
+
+    assert_eq!(contracts_before, tracked("contracts/addresses.json"));
+    assert_eq!(
+        frontend_before,
+        tracked("frontend/src/contracts/addresses.json")
+    );
+}
+
+async fn rpc_call(url: &str, method: &str, params: serde_json::Value) -> serde_json::Value {
+    let res: serde_json::Value = Client::new()
+        .post(url)
+        .json(&json!({"jsonrpc": "2.0", "method": method, "params": params, "id": 1}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    res["result"].clone()
 }
