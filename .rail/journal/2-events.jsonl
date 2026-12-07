@@ -1,1 +1,2 @@
 {"v":1,"at":"2026-12-07T21:00:07Z","ticket":"2","event":"requested","via":"add","channel":"session","grilled":true,"assumed":2,"agent":"claude-opus-5-5","started":"2026-12-07T21:00:00Z","drafts":0,"questions":[]}
+{"v":1,"at":"2026-12-07T21:42:46Z","ticket":"2","event":"accepted","by":"engine","via":"lint","tier":"PERSON","contract":"09565bc4a71b","done":"e74c58998317","scope_paths":[".rail/config.toml"],"kinds":["controls"],"gh_calls":14}
