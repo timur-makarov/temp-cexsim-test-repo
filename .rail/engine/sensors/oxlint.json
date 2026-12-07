@@ -1,0 +1,44 @@
+// The typescript-lint sensor's rules (rail docs sensors), and with oxlint-untyped.json the fix step's. Two
+// categories on, and from the others the rules named. Off: what tsc reports already (unused names, a missing
+// return), and rules whose findings were mostly meant. An eslint-disable comment hides nothing here; an
+// oxlint-disable one does, which the profile's text rule forbids.
+{
+  "plugins": ["typescript", "unicorn", "oxc", "import", "promise", "vitest"],
+  "categories": {
+    "correctness": "error", "suspicious": "error", "pedantic": "off", "perf": "off", "style": "off",
+    "restriction": "off", "nursery": "off"
+  },
+  "options": {"typeAware": true, "reportUnusedDisableDirectives": "error", "respectEslintDisableDirectives": false},
+  "rules": {
+    "typescript/no-explicit-any": "error", "typescript/no-unsafe-argument": "error",
+    "typescript/no-unsafe-assignment": "error", "typescript/no-unsafe-call": "error",
+    "typescript/no-unsafe-member-access": "error", "typescript/no-unsafe-return": "error",
+    "typescript/no-non-null-assertion": "error", "typescript/no-dynamic-delete": "error",
+    "typescript/no-require-imports": "error", "typescript/no-var-requires": "error",
+    "typescript/use-unknown-in-catch-callback-variable": "error",
+    "typescript/ban-ts-comment": ["error", {"ts-expect-error": "allow-with-description", "ts-ignore": true,
+                                            "ts-nocheck": true, "minimumDescriptionLength": 10}],
+    "typescript/switch-exhaustiveness-check": "error", "typescript/no-misused-promises": "error",
+    "typescript/no-floating-promises": "error", "typescript/only-throw-error": "error",
+    "typescript/prefer-promise-reject-errors": "error", "typescript/return-await": "error",
+    "typescript/restrict-plus-operands": "error", "typescript/no-deprecated": "error",
+    "typescript/no-mixed-enums": "error",
+    "eslint/no-eval": "error", "eslint/no-new-func": "error", "eslint/no-implied-eval": "error",
+    "eslint/no-empty": "error", "eslint/no-fallthrough": "error", "eslint/no-case-declarations": "error",
+    "eslint/no-self-compare": "error", "eslint/no-loop-func": "error", "eslint/array-callback-return": "error",
+    "eslint/eqeqeq": "error", "eslint/no-prototype-builtins": "error",
+    "import/no-dynamic-require": "error", "import/no-cycle": "error", "import/no-self-import": "error",
+    "oxc/no-accumulating-spread": "error", "unicorn/no-abusive-eslint-disable": "error",
+    "promise/catch-or-return": "error",
+    "eslint/no-unused-vars": "off", "typescript/consistent-return": "off", "eslint/no-shadow": "off",
+    "eslint/no-underscore-dangle": "off", "unicorn/consistent-function-scoping": "off",
+    "typescript/unbound-method": "off", "vitest/valid-title": "off", "promise/always-return": "off",
+    "typescript/no-unnecessary-type-conversion": "off", "typescript/no-unnecessary-type-arguments": "off",
+    "typescript/no-unnecessary-boolean-literal-compare": "off",
+    "typescript/no-unnecessary-template-expression": "off",
+    "typescript/no-unnecessary-type-parameters": "off",
+    // Its fix deletes an `export {}` that is the only thing making a file a module: in a project that lets tsc
+    // guess, the file then shares its names with every other script and the project's own tsc fails.
+    "unicorn/require-module-specifiers": "off"
+  }
+}

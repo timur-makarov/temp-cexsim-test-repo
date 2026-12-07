@@ -29,3 +29,4 @@ contracts/broadcast/
 .archive/
 
 data/
+.claude/worktrees/

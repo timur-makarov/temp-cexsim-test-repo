@@ -1,0 +1,38 @@
+# The fixes Rail's fix step applies to Go before gofumpt (rail docs languages): six linters whose fixes were applied
+# one by one to real projects with no new vet error and no new failing test. `--fix` of every linter is not safe:
+# errorlint's fix wrote code that did not compile. The settings are the sensor's (golangci.yml), so a fix only
+# removes what the sensor would report.
+version: "2"
+run:
+  tests: true
+  relative-path-mode: wd
+linters:
+  default: none
+  enable:
+    - modernize        # only to what the go line of go.mod allows: the step names packages, never files
+    - staticcheck
+    - usetesting
+    - canonicalheader
+    - copyloopvar
+    - nolintlint
+  settings:
+    staticcheck:
+      checks: ["all", "-ST*", "-QF*"]
+    nolintlint:
+      allow-unused: false
+      require-explanation: true
+      require-specific: true
+    usetesting:
+      os-temp-dir: true
+  exclusions:
+    generated: lax
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
+output:
+  show-stats: false
+  formats:
+    text:
+      path: stdout
+      print-issued-lines: false
+      colors: false

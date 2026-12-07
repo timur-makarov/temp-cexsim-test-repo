@@ -1,0 +1,10 @@
+# Clippy's settings for the rust-lint sensor and the Rust fix step. CLIPPY_CONF_DIR names this folder, so a
+# project's own clippy.toml is not read. A test may unwrap, expect, panic, index, print and leave a dbg!: this
+# covers a #[test] function and a helper inside a #[cfg(test)] module, not a helper in tests/*.rs, which the
+# sensor leaves out by its path.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true
+allow-dbg-in-tests = true
+allow-print-in-tests = true

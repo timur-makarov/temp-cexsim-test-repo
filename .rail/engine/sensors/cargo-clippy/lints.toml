@@ -1,0 +1,67 @@
+# The lints of the rust-lint sensor and the Rust fix step, read by cargo-clippy.py. The set was chosen on real
+# repositories: everything of clippy's `all`, `pedantic`, `nursery` and `cargo` groups, less `allow`, plus the
+# lints of `on` that no group turns on. A name the toolchain does not know (an older or a newer clippy) is left
+# out and said once on stderr.
+
+# Groups whose every lint is on, less those `allow` names.
+groups = ["clippy::all", "clippy::pedantic", "clippy::nursery", "clippy::cargo"]
+
+# Lints on besides the groups: rustc's own that are allowed by default, `restriction` lints, and those of
+# `nursery` the set keeps (the rest of `nursery` is in `allow`). rustc's lints of the `unused` group that warn by
+# default, dead code among them, are on as well: cargo-clippy.py adds them.
+on = [
+  # rustc
+  "unsafe_code", "unused_must_use", "unsafe_op_in_unsafe_fn", "unused_lifetimes", "redundant_lifetimes",
+  "unit_bindings", "meta_variable_misuse", "unused_macro_rules",
+  # restriction
+  "clippy::unwrap_used", "clippy::unwrap_in_result", "clippy::get_unwrap", "clippy::panic_in_result_fn",
+  "clippy::todo", "clippy::unimplemented", "clippy::dbg_macro", "clippy::allow_attributes",
+  "clippy::allow_attributes_without_reason", "clippy::undocumented_unsafe_blocks",
+  "clippy::unnecessary_safety_comment", "clippy::multiple_unsafe_ops_per_block", "clippy::mem_forget",
+  "clippy::exit", "clippy::iter_over_hash_type", "clippy::infinite_loop", "clippy::cfg_not_test",
+  "clippy::rc_mutex", "clippy::lossy_float_literal", "clippy::unused_result_ok", "clippy::fn_to_numeric_cast_any",
+  "clippy::mixed_read_write_in_expression",
+  # kept from nursery
+  "clippy::collection_is_never_read", "clippy::fallible_impl_from", "clippy::future_not_send",
+  "clippy::non_send_fields_in_send_ty", "clippy::path_buf_push_overwrite", "clippy::redundant_clone",
+  "clippy::needless_collect", "clippy::significant_drop_in_scrutinee", "clippy::debug_assert_with_mut_call",
+  "clippy::needless_pass_by_ref_mut", "clippy::unused_peekable", "clippy::readonly_write_lock",
+  "clippy::iter_with_drain", "clippy::derive_partial_eq_without_eq",
+]
+
+# Lints of the groups that are off, clippy's all, named without `clippy::`: docs, names, limits, how an expression
+# is spelled, the rest of `nursery`, and two of `cargo`.
+allow = [
+  "doc_markdown", "missing_errors_doc", "missing_panics_doc", "doc_link_with_quotes", "doc_lazy_continuation",
+  "module_name_repetitions", "must_use_candidate", "return_self_not_must_use", "too_many_lines", "similar_names",
+  "items_after_statements", "struct_excessive_bools", "fn_params_excessive_bools",
+  "redundant_closure_for_method_calls", "needless_raw_string_hashes", "match_same_arms", "if_not_else",
+  "single_match_else", "manual_assert", "default_trait_access", "unnecessary_trailing_comma", "unused_self",
+  "inline_always", "used_underscore_items", "used_underscore_binding", "type_complexity", "too_many_arguments",
+  "many_single_char_names", "map_unwrap_or", "uninlined_format_args", "semicolon_if_nothing_returned",
+  "explicit_iter_loop", "explicit_into_iter_loop", "needless_pass_by_value", "unnecessary_wraps",
+  "trivially_copy_pass_by_ref", "large_types_passed_by_value", "manual_let_else", "struct_field_names",
+  "wildcard_imports", "enum_glob_use", "cast_precision_loss", "unreadable_literal", "range_plus_one",
+  "range_minus_one", "manual_string_new", "redundant_else", "if_then_some_else_none", "unnecessary_semicolon",
+  "elidable_lifetime_names", "bool_to_int_with_if", "ignored_unit_patterns", "implicit_hasher",
+  "single_char_pattern", "manual_is_variant_and", "unnested_or_patterns", "cloned_instead_of_copied",
+  "needless_continue", "no_effect_underscore_binding", "option_option", "match_wildcard_for_single_variants",
+  "ref_option", "unnecessary_debug_formatting", "iter_not_returning_iterator", "format_push_string",
+  "as_ptr_cast_mut", "needless_type_cast", "coerce_container_to_any", "doc_link_code",
+  "too_long_first_doc_paragraph", "equatable_if_let", "imprecise_flops", "suboptimal_flops",
+  "branches_sharing_code", "large_stack_frames", "useless_let_if_seq", "literal_string_with_formatting_args",
+  "while_float", "clear_with_drain", "iter_on_empty_collections", "iter_on_single_items", "or_fun_call",
+  "search_is_some", "missing_const_for_fn", "nonstandard_macro_braces", "option_if_let_else", "read_zero_byte_vec",
+  "redundant_pub_crate", "trivial_regex", "set_contains_or_insert", "significant_drop_tightening",
+  "single_option_map", "string_lit_as_bytes", "suspicious_operation_groupings", "trailing_empty_array",
+  "trait_duplication_in_bounds", "type_repetition_in_bounds", "transmute_undefined_repr", "tuple_array_conversions",
+  "uninhabited_references", "unnecessary_struct_initialization", "unused_rounding", "use_self",
+  "volatile_composites", "cargo_common_metadata", "multiple_crate_versions",
+]
+
+# Off, and kept off whatever a project's [lints] table says: fewer than 8 in 10 of their findings were real.
+off = [
+  "clippy::expect_used", "clippy::panic", "clippy::indexing_slicing", "clippy::arithmetic_side_effects",
+  "clippy::string_slice", "clippy::as_conversions", "clippy::let_underscore_must_use",
+  "clippy::wildcard_enum_match_arm",
+]

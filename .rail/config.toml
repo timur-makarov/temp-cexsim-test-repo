@@ -1,0 +1,299 @@
+# Rail's project policy. Every field names its reader. `rail docs config` explains each one.
+# Top-level keys come first: in TOML, a key below a [table] header belongs to that table.
+
+base_branch = "main"                      # reader: claim, ship, CI, merge
+# A ticket is AUTO or PERSON. AUTO: the engine accepts its contract, the reviewer checks the change, and the engine
+# merges it. PERSON, only for a change a revert doesn't undo (rail docs kinds): the engine accepts its contract too,
+# the same reviewer checks the change, and a person merges it. That merge is the one act a PERSON ticket takes.
+# reader: add and amend (matched against scope_paths) and ship (changed files). A ticket that touches one is PERSON
+person_paths = [".rail/bin/**", ".rail/engine/**", ".rail/config.toml", ".rail/sensors/**", "AGENTS.md", "CLAUDE.md", "**/REVIEW.md"]
+                                          # the kind controls: Rail's own gates, and the text every agent and reviewer is told
+migration_paths = ["**/migrations/**"]    # the kind data-loss; tickets touching them need reversibility and rollback
+approve_contract = []                     # reader: add, next and amend. Kind ids (rail docs kinds): a PERSON ticket of one
+                                          # waits for a person to approve its contract before the build. Empty: none does
+sensors_off = []                          # reader: ship and CI. Ids of Rail's own sensors to turn off (rail docs sensors):
+                                          # duplication, complexity, python-lint, typescript-lint, rust-lint, go-lint; "*" is all
+
+[kinds]                                   # reader: add, amend and ship. A ticket whose scope or changed files match is
+                                          # PERSON. Each key is a kind's id (rail docs kinds), each value its paths here
+# The CI workflow and the agent's hooks; the compose file and the Dockerfile, which hand the .env file (with the
+# operator key) to the build and to every container; .env.example, the template that file is made from
+runs-with-secrets = [".github/workflows/**", ".claude/**", "docker-compose.yml", "Dockerfile", ".env.example"]
+# The tables: the spot ones in platform/, the prediction market ones created in that domain's repo.rs.
+# There are no migrations: CREATE TABLE IF NOT EXISTS never changes a table a database already has
+data-shape = ["backend/src/platform/database.rs", "backend/src/domains/prediction_market/repo.rs"]
+# Who a request is (the bearer token, the bot header), EIP-712 order signatures, the operator key that signs
+# chain transactions and where it is read from, and the frontend's wallet sign-in and signing
+access = ["backend/src/domains/user/handler.rs", "backend/src/domains/prediction_market/eip712.rs",
+          "backend/src/domains/prediction_market/blockchain.rs", "backend/src/config.rs",
+          "frontend/src/services/web3AuthService.ts", "frontend/src/services/embeddedWallet.ts"]
+# Contracts that hold and move tokens on a chain, the scripts that deploy them, and the backend code that sends
+# settlement transactions: once deployed or sent, a revert of the source takes nothing back on the chain
+external-effect = ["contracts/src/**", "contracts/script/**", "contracts/foundry.toml", "scripts/deploy.sh",
+                   "backend/src/domains/prediction_market/blockchain.rs",
+                   "backend/src/domains/prediction_market/settlement.rs"]
+# The stack's services, ports and the volume that holds the database
+infrastructure = ["docker-compose.yml", "Dockerfile"]
+
+[commands]
+setup = ""                                # reader: claim (after each worktree is made) and CI, after each project's own
+verify = 'git merge-base "$RAIL_BASE" HEAD >/dev/null 2>&1 || { echo "secrets: $RAIL_BASE and HEAD share no commit in this clone (an unknown base, or a shallow clone without it), so the scan would read no commit"; exit 125; }; gitleaks git --no-banner --redact -v --log-opts="$RAIL_BASE..HEAD"'                               # reader: ship and CI, after each project's own. What belongs to the whole
+                                          # repository, such as a secret scan over the branch's commits. The projects are
+                                          # worked out from the tracked manifests, each with its language's setup and
+                                          # verify: rail doctor prints them (rail docs languages)
+provision = "npm install -g @foundry-rs/forge@1.7.1 @foundry-rs/anvil@1.7.1 @foundry-rs/cast@1.7.1 && python3 -m pip install --quiet --break-system-packages shellcheck-py==0.11.0.1"   # reader: rail provision, next in a cloud session, and CI. Installs, as root, what the
+                                          # checks need on the machine
+timeout_secs = 900                        # reader: every command run: setup, verify, each check, each review run
+                                          # Every command runs through bash -o pipefail: a failure anywhere in a pipe
+                                          # fails it, so `pytest | tail -20` fails with pytest. A tool the shell can't
+                                          # find (exit 127) is recorded as could not run, not as a failure
+setup_timeout_secs = 0                    # reader: claim, adopt and CI; setup's own limit, such as for a cold build
+                                          # in a new worktree. 0: timeout_secs
+verify_timeout_secs = 0                   # reader: ship and CI; verify's own limit. 0: timeout_secs. A check
+                                          # or a review run still stops at timeout_secs
+base_checks = true                        # reader: next, at a ticket's first claim; runs each Check: once on the
+                                          # untouched base and records red or green; never a gate
+
+[size]                                    # reader: ship and CI; changed lines, generated files and lockfiles excluded
+cap = 600                                 # an AUTO change over this is offered a split once; size raises no tier
+exclude = []
+
+[tests]                                   # reader: ship and the review. Globs of the files that hold tests and their
+                                          # runner's settings, besides the ones each project's language brings. When a
+                                          # change edits one the base has, ship runs the checks once more with the
+                                          # base's version (rail docs triage)
+paths = []
+
+[retry]
+budget = 2                                # reader: next and advance; the same failure in a row at one step, then
+                                          # consult, then stuck
+cap = 5                                   # reader: next and advance; failures at one step of any kind, then stuck.
+                                          # A stuck AUTO ticket is dropped with a record; a PERSON one waits for a person
+
+[worker]                                  # reader: next; the model and effort the answer names for a ticket's work,
+                                          # one rung per failed attempt at the current step. Empty: none is named
+ladder = ["claude-sonnet-5-5:medium", "claude-sonnet-5-5:high", "claude-opus-5-5:medium"]
+person_ladder = ["claude-opus-5-5:medium", "claude-opus-5-5:high"]   # a PERSON ticket starts higher
+contract = "claude-opus-5-5:high"         # writing a ticket's contract (TICKET_LINT), filing a sweep's tickets
+                                          # (SWEEP_TICKETS), deciding on a dropped after (AFTER_DROPPED), and the
+                                          # diagnosis of a stuck ticket with what it asks of the contract; empty:
+                                          # the ladder's rung
+# reader: work; the worker rail work starts in the answer's cwd, with the brief on stdin and RAIL_MODEL, RAIL_EFFORT and
+# RAIL_SESSION (a session to resume, or empty) set. Every flag lives here: --max-turns and --max-budget-usd end one run
+# where the CLI honours them (not every version honours --max-turns); timeout_minutes is the bound every run has.
+# --autocompact 400000 makes the worker summarise its context before it reaches 400,000 tokens, not near the model's
+# full window (the reviewer's command has the same flag)
+command = '''claude -p --output-format stream-json --verbose ${RAIL_MODEL:+--model "$RAIL_MODEL"} ${RAIL_EFFORT:+--effort "$RAIL_EFFORT"} --permission-mode auto --permission-prompts none --max-turns 300 --max-budget-usd 15 --autocompact 400000 ${RAIL_SESSION:+--resume "$RAIL_SESSION"}'''
+timeout_minutes = 90                      # reader: work; the worker runs of one rail work, wall clock. Keep it under
+                                          # the Bash tool's BASH_MAX_TIMEOUT_MS in .claude/settings.json
+mend_rounds = 2                           # reader: work; after a run that a ship comes after, rail work runs the ship's
+                                          # checks itself and the same worker goes on with what failed, at most
+                                          # this many times, as no attempt. The runs share timeout_minutes. 0: off
+ticket_usd = 40                           # reader: next; dollars the runs of one ticket (worker and review) may report
+                                          # since a person last acted before it waits for a person. 0: off
+daily_usd = 0                             # reader: next, work; dollars the runs of every ticket may report in 24 hours
+                                          # before next rests and work starts no worker. 0: off
+
+[sweep]
+after = 20                                # reader: next; changes merged with no review since the last sweep:
+                                          # tickets inside [review] skip_paths, and commits with no ticket
+every = 20                                # reader: next; tickets merged since the last sweep, reviewed or not. The sweep
+                                          # then reads the areas they changed, with one review run, and gathers what
+                                          # the tickets left behind. 0: off
+
+[stats]
+held_days = 14                            # reader: stats; a merged ticket counts as held once it has been merged
+                                          # this long with no revert and no later ticket naming it in caused_by
+
+[map]
+depth = 1                                 # reader: doc-lint; the directory depth ## Areas must cover
+ignore = []
+
+[review]                                  # reader: advance; runs in the ticket's worktree with the brief on stdin
+# the command runs through bash -o pipefail, as every command here does; --json-schema takes the schema's text, not a
+# path. RAIL_REVIEW_PROMPT and RAIL_REVIEW_SCHEMA are the paths of .rail/engine/reviewer.md and review-v1.json as the
+# base branch has them, so a ticket can't rewrite the prompt of its own review. The engine resets the worktree afterwards
+command = '''claude -p --safe-mode --effort high --autocompact 400000 --system-prompt-file "$RAIL_REVIEW_PROMPT" --tools Read,Grep,Glob,Bash,Edit,Write --allowedTools Bash,Edit,Write --disallowedTools 'Bash(git push *)' --output-format json --json-schema "$(cat "$RAIL_REVIEW_SCHEMA")"'''
+
+model = "claude-opus-5-5"                 # the model the reviewer, refuter and sweep run on; empty is the
+                                          # CLI's default. The effort is --effort in the command
+skip_paths = []                           # an AUTO change gets no reviewer when every file it changes matches one of
+                                          # these, such as ["docs/**"]. The paths decide, not the ticket's author
+
+[triage]                                  # reader: advance; the run that answers a question the engine raises about a
+command = ""                              # shipped patch, before any review (rail docs triage). It runs as a review
+model = ""                                # does, with the same two variables. Empty: [review]'s command and model
+
+[claim]
+stale_minutes = 30                        # reader: next; another session's work with no journal event for this long is
+                                          # resumed. Keep it above your longest command's limit plus save_minutes;
+                                          # rail work saves while its worker runs, so a worker run doesn't count
+save_minutes = 10                         # reader: advance, rail save and rail work; a ticket with nothing to save and
+                                          # no pushed event for this long gets a saved event, the sign that a session is
+                                          # at work on it; rail work saves this often while its worker runs. How often
+                                          # the save hook runs is the -mmin number in its command in
+                                          # .claude/settings.json; keep the two the same
+
+[consult]                                 # reader: the consult pack; read-only, with the brief on stdin
+command = "claude -p --safe-mode --effort high --autocompact 400000 --tools Read,Grep,Glob --output-format json"
+model = "claude-fable-5-2"                # the model consult runs on; empty is the CLI's default. The effort is
+                                          # --effort in the command
+                                          # point it at another vendor's CLI when you have one; claude is labelled same-model
+
+[init]
+skill_dirs = [".claude/skills"]           # reader: init; the folders the skills are written to. An agent other than
+                                          # Claude Code reads SKILL.md files from its own folder: add it here and
+                                          # run rail init again. The skill pages in [guides] name the first
+other_manifests = []                      # reader: every command that works out the projects; globs of tracked manifests
+                                          # that mark no project, such as a package.json kept for a formatter
+
+[guides]                                  # reader: next and advance; a page whose text the brief carries when its
+                                          # situation applies, the whole page or each #Heading section named. A
+                                          # hint: nothing fails when it is ignored. Delete a line to give no guide
+                                          # (rail docs guides)
+start = ".rail/engine/guides/build.md"
+stuck = ".claude/skills/rail-debug/SKILL.md"
+findings = ".rail/engine/guides/findings.md"
+conflict = ".rail/engine/guides/conflict.md"
+contract = ".claude/skills/rail-blast-radius/SKILL.md"
+split = ".claude/skills/rail-slice/SKILL.md#2. Three tests for each draft#When the engine offered the split"
+stuck_split = ".claude/skills/rail-slice/SKILL.md#1. Cut by behaviour#2. Three tests for each draft#3. Order"
+setup = ".claude/skills/rail-verify/SKILL.md"
+
+# The Rust backend keeps its derived commands: the Makefile's lint and test-backend run the same cargo clippy and
+# cargo test. Its end-to-end tests start anvil and deploy the contracts with forge, so a contract change runs them
+[[projects]]
+name = "backend"
+uses = ["contracts"]
+
+# The frontend's own check is its build (tsc, then vite). Its dependencies install only with --legacy-peer-deps
+# (viem peer ranges of @web3auth), as the Dockerfile does. It has no tests and no formatter of its own yet
+[[projects]]
+name = "frontend"
+setup = "npm ci --ignore-scripts --legacy-peer-deps"
+verify = "npm run build"
+uses = ["backend"]
+
+# The Solidity contracts and the script that deploys them: no manifest marks them
+[[projects]]
+name = "contracts"
+paths = ["contracts/**", "scripts/**"]
+verify = "(cd contracts && forge test) && shellcheck -S warning scripts/*.sh"
+
+# [[projects]]                            # reader: claim, ship, CI and doctor; only what the tracked manifests don't show.
+# name = "web"                            # An entry with a found project's name changes it: its own verify in the
+# verify = "pnpm run check"               # default's place, and a dependency no import shows (a change in api then
+# uses = ["api"]                          # runs web's checks too)
+#
+# [[projects]]                            # An entry with a new name declares a part no manifest marks, with the
+# name = "infra"                          # commands that check it; they run at the repository's root
+# paths = ["infra/**"]
+# verify = "terraform fmt -check -recursive infra && terraform -chdir=infra validate"
+
+# [tools.payments]                        # reader: next, review and doctor; one table for each thing the work
+# use = "The payment service in test mode: create customers and charges in checks"   # reaches outside the
+# env = ["PAY_TEST_KEY"]                  # repository (rail docs tools). Names only, never values: a ticket is
+# probe = 'curl -sf --oauth2-bearer "$PAY_TEST_KEY" https://api.example.com/v1/balance >/dev/null'   # not claimed while one
+# review = false                          # is not set. true: the reviewer, the refuter and consult are told too
+# ci = false                              # true: a test or dev key that a pull request's run may be given
+
+# [[sensors]]                             # reader: ship and CI, last; a tool whose output lines fail the ship when
+# id = "words"                            # they are on lines the change adds (rail docs sensors). Rail's own sensors
+# paths = ["src/**"]                      # are on without an entry; one with the id of one of them takes its place
+# command = 'python3 "$RAIL_SENSORS/find.py" src'   # RAIL_SENSORS: the base branch's .rail/sensors/
+# ok_exit = [0]                           # no violations
+# violations_exit = [1]                   # violations printed, one a line: path:line: message
+# tests = true                            # false: a violation in a test file fails nothing
+# fix = "Say it another way."
+
+[product]
+start = ".rail/checks/start.sh"
+ready = ".rail/checks/ready.sh"
+seed = ".rail/checks/seed.sh"
+stop = ".rail/checks/stop.sh"
+ready_secs = 600                          # start builds the backend first when the checks before it did not
+
+[[surfaces]]
+name = "api"
+kind = "api"
+projects = ["backend"]
+check = ".rail/checks/api.sh"
+
+[[surfaces]]
+name = "bots"                             # the market-maker bots' way in: the X-Bot-Id header and the OpenAPI document
+kind = "agent"
+projects = ["backend"]
+check = ".rail/checks/bots.sh"
+
+[[surfaces]]
+name = "web"
+kind = "web"
+projects = ["frontend", "backend"]
+check = ".rail/checks/web.sh"
+
+# [product]                               # reader: ship and CI, the product step, and doctor (rail docs product)
+# start = "scripts/start.sh"              # starts the product in the ticket's worktree and returns; RAIL_TICKET is set
+# ready = "scripts/ready.sh"              # exits 0 once the product answers; changes nothing
+# seed = "scripts/seed.sh"                # loads test data and the test identity from files in the repository
+# stop = "scripts/stop.sh"                # stops what start started; run whatever failed
+# ready_secs = 120                        # how long ready may take before the product counts as not started
+
+# [[surfaces]]                            # reader: ship and CI, the product step, and doctor; one way users reach
+# name = "web"                            # the product, and the script that drives it
+# kind = "web"                            # web, api, cli, agent, data or integration
+# projects = ["frontend", "backend"]      # a change that reaches one of these projects runs this surface's check
+# check = ".rail/checks/web.sh"           # writes what it saw into $RAIL_EVIDENCE; counts as a test
+
+[[rules]]                                 # reader: ship and CI; structure rules on added lines (rail docs rules)
+id = "no-new-suppressions"
+# A test skipped: Jest's, Vitest's, Mocha's and node:test's forms, and pytest's and unittest's (`test.skip(` is in
+# `pytest.skip(` and `unittest.skip(`). Not `.skip(` alone, which an iterator or a query builder has too.
+forbid = ["eslint-disable", "@ts-ignore", "# noqa", "it.skip(", "test.skip(", "describe.skip(", "suite.skip(",
+          "concurrent.skip(", "mark.skip("]
+allow = []
+fix = "Fix the cause instead of silencing the check."
+
+[[rules]]
+id = "shortcut-names-its-ticket"          # a corner cut on purpose is marked SHORTCUT(NN): with the ticket's number
+forbid = ["SHORTCUT:", "SHORTCUT()", "SHORTCUT(NN)", "SHORTCUT(TODO)"]
+allow = [".claude/**", ".rail/engine/**"] # the guides and the docs write the marker's form
+fix = "Write SHORTCUT(NN): with this ticket's number, the known limit, and what to do when it is reached."
+
+[[rules]]
+id = "sensor-marker-names-its-ticket"     # a sensor's violation answered on purpose is marked SENSOR(NN): with the ticket's number
+forbid = ["SENSOR:", "SENSOR()", "SENSOR(NN)", "SENSOR(TODO)"]
+allow = [".claude/**", ".rail/engine/**"] # the guides and the docs write the marker's form
+fix = "Write SENSOR(NN): with this ticket's number and why the sensor is wrong about this line."
+
+[[rules]]
+id = "todo-names-its-ticket"              # work left for later names the open ticket that will do it: TODO(NN):
+forbid = ["TODO:", "FIXME:", "TODO()", "FIXME()", "TODO(NN)", "FIXME(NN)", "# TODO ", "// TODO ", "# FIXME ", "// FIXME "]
+allow = [".claude/**", ".rail/engine/**"] # the guides and the docs write the marker's form
+fix = "File the work with rail add, then write TODO(NN): with that ticket's number and what is left. Or do it now."
+
+[[rules]]
+id = "handler-calls-a-service"           # a domain's handler.rs reaches data through a service, never a repository
+files = "backend/src/domains/*/handler.rs"
+forbid = ["::repo::", "Repository", "PredictionMarketRepo", "sqlx::"]
+fix = "Call this domain's service (or another domain's service) from the handler; only service.rs uses repo.rs."
+
+[[rules]]
+id = "sql-stays-in-repos"                 # SQL lives in each domain's repo.rs and in platform/
+files = "backend/**/*.rs"
+forbid = ["sqlx::query", "query_as(", "query_as::<", "query_scalar("]
+allow = ["backend/src/domains/*/repo.rs", "backend/src/platform/**"]
+fix = "Put the query in this domain's repo.rs behind a method, and call that method from the service."
+
+[[rules]]
+id = "only-platform-opens-the-database"   # one pool, opened and given its tables in platform/database.rs
+files = "backend/**/*.rs"
+forbid = ["SqliteConnectOptions", "SqlitePoolOptions", "SqlitePool::connect", "Pool::connect"]
+allow = ["backend/src/platform/**"]
+fix = "Use market::platform::database::create_pool, or take the DbPool you are given; don't open the database here."
+
+[[rules]]
+id = "frontend-calls-the-backend-through-services"   # components and main.ts use the clients in services/
+files = "frontend/src/**"
+forbid = ["fetch(", "new WebSocket(", "XMLHttpRequest"]
+allow = ["frontend/src/services/api.ts", "frontend/src/services/websocket.ts"]
+fix = "Add a method to frontend/src/services/api.ts (HTTP) or services/websocket.ts (streams) and call that."

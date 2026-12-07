@@ -1,0 +1,32 @@
+# The rules of the Python sensor `python-lint` (rail docs sensors): every rule of ruff 0.17.6, less those below. Read
+# with `ruff check --config` from engine/sensors/ruff_check.py, so the project's own ruff settings are never read.
+# Each rule left out was sampled on past commits of open-source projects and left out for the reason on its line.
+[lint]
+select = ["ALL"]
+ignore = [
+  "E111", "E114", "E117", "E501", "W191", "W505", "D206", "D300", "ISC", "COM", "Q",   # the formatter
+  "D", "N", "I", "CPY", "FBT", "EM", "TD", "FIX", "PD", "ICN", "TID252", "PTH", "SIM", "RET", "A", "INP001",
+  "EXE", "DOC", "PYI", "FLY", "E402", "E731", "E741", "W291", "W293",                  # a reader's taste
+  "TRY002", "TRY003", "TRY004", "TRY201", "TRY300", "TRY301", "PLR2004", "PLR1714", "PLR5501", "PLC0207",
+  "PT001", "PT003", "PT006", "PT007", "PT009", "PT018", "PT023",
+  "PT027",                                             # PT009's twin: unittest's assertRaises, in unittest tests
+  "RUF001", "RUF002", "RUF003", "RUF005", "RUF022", "RUF023", "RUF036",                # taste, continued
+  "ANN", "B015", "B018", "F821",                       # basedpyright reports these (python-types)
+  "UP", "C4", "FA", "FURB", "PERF", "RSE", "RUF100",   # the fix step removes these
+  "PLR09", "C901",                                     # limits: the complexity sensor has the number
+  "TC",                                                # moving an import breaks annotations read at run time
+  "ARG", "SLF", "S101", "ERA", "T20", "PLW1641", "PLW0603", "PLC0415", "PLW2901", "PLR0124",  # mostly meant
+  "RUF012",                                            # a mutable class default: right 3 times in 10
+]
+
+# The security rules are off in test files: those of the profile's `tests`. The globs are read from the folder the
+# sensor runs in, the project's.
+[lint.per-file-ignores]
+"**/tests/**" = ["S"]
+"**/test_*.py" = ["S"]
+"**/*_test.py" = ["S"]
+"**/conftest.py" = ["S"]
+
+[lint.flake8-tidy-imports.banned-api]
+"importlib.import_module" = { msg = "an import whose name is computed: no tool can follow it" }
+"importlib.__import__" = { msg = "an import whose name is computed: no tool can follow it" }
