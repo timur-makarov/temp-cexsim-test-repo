@@ -1140,3 +1140,71 @@ mod rlp_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod operator_tx_retry_tests {
+    use super::*;
+    use axum::{routing::post, Json, Router};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    /// A node that refuses the first `refusals` raw transactions, then accepts and confirms them.
+    async fn spawn_node(refusals: usize) -> (String, Arc<AtomicUsize>) {
+        let sends = Arc::new(AtomicUsize::new(0));
+        let counter = sends.clone();
+        let app = Router::new().route(
+            "/",
+            post(move |Json(req): Json<serde_json::Value>| {
+                let counter = counter.clone();
+                async move {
+                    let result = match req["method"].as_str().unwrap_or_default() {
+                        "eth_getTransactionCount" => json!("0x0"),
+                        "eth_gasPrice" => json!("0x1"),
+                        "eth_sendRawTransaction" => {
+                            if counter.fetch_add(1, Ordering::SeqCst) < refusals {
+                                return Json(json!({
+                                    "jsonrpc": "2.0", "id": 1,
+                                    "error": { "code": -32602, "message": "Failed to decode transaction" }
+                                }));
+                            }
+                            json!("0xabc")
+                        }
+                        _ => json!({ "status": "0x1" }),
+                    };
+                    Json(json!({ "jsonrpc": "2.0", "id": 1, "result": result }))
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (url, sends)
+    }
+
+    fn client(url: String) -> BlockchainClient {
+        let key = format!("0x{}", "11".repeat(32));
+        BlockchainClient::new(url, String::new(), String::new(), key, 31337)
+    }
+
+    #[tokio::test]
+    async fn operator_tx_is_sent_again_after_the_node_refuses_it() {
+        let (url, sends) = spawn_node(2).await;
+        let tx = client(url)
+            .send_operator_tx(&format!("0x{}", "22".repeat(20)), &[], 21_000)
+            .await;
+        assert_eq!(tx.unwrap(), "0xabc");
+        assert_eq!(sends.load(Ordering::SeqCst), 3);
+    }
+
+    #[tokio::test]
+    async fn operator_tx_gives_up_after_five_refusals() {
+        let (url, sends) = spawn_node(usize::MAX).await;
+        let err = client(url)
+            .send_operator_tx(&format!("0x{}", "22".repeat(20)), &[], 21_000)
+            .await
+            .unwrap_err();
+        assert!(err.contains("after 5 attempts"), "{err}");
+        assert!(err.contains("Failed to decode transaction"), "{err}");
+        assert_eq!(sends.load(Ordering::SeqCst), 5);
+    }
+}
