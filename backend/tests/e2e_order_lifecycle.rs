@@ -188,3 +188,42 @@ async fn test_cex_style_0_01_pct_tick_depth_aggregation() {
     assert_eq!(depth.asks[1].quantity, 25);
     assert_eq!(depth.asks[1].order_count, 1);
 }
+
+#[tokio::test]
+async fn test_order_size_upper_bounds() {
+    let app = TestApp::spawn().await;
+    let order = |order_type: &str, price: i64, quantity: i64| {
+        json!({
+            "symbol": "BTC-USD",
+            "side": "BUY",
+            "order_type": order_type,
+            "price": price,
+            "quantity": quantity
+        })
+    };
+
+    let resp = app.place_order_raw(&order("LIMIT", 1_000_000_001, 1)).await;
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+
+    let resp = app.place_order_raw(&order("LIMIT", 50000, 1_000_001)).await;
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+
+    let resp = app.place_order_raw(&order("MARKET", 0, 1_000_001)).await;
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+
+    let resp = app
+        .place_order_raw(&order("LIMIT", 1_000_000_000, 1_000_000))
+        .await;
+    assert!(
+        resp.status().is_success(),
+        "bounds are inclusive: {}",
+        resp.status()
+    );
+
+    let resp = app.place_order_raw(&order("LIMIT", i64::MAX, 2)).await;
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+
+    // The server still answers.
+    let resp = app.place_order_raw(&order("LIMIT", 50000, 1)).await;
+    assert!(resp.status().is_success(), "{}", resp.status());
+}

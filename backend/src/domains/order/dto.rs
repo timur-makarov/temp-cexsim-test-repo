@@ -27,6 +27,11 @@ pub struct PlaceOrderRequest {
     pub quantity: i64,
 }
 
+/// Largest accepted order price in integer cents ($10,000,000.00).
+pub const MAX_ORDER_PRICE: i64 = 1_000_000_000;
+/// Largest accepted order quantity.
+pub const MAX_ORDER_QUANTITY: i64 = 1_000_000;
+
 impl PlaceOrderRequest {
     pub fn validate(&self) -> Result<(), AppError> {
         if self.symbol.trim().is_empty() {
@@ -41,6 +46,18 @@ impl PlaceOrderRequest {
             return Err(AppError::BadRequest(
                 "Quantity must be greater than zero".to_string(),
             ));
+        }
+        if self.price > MAX_ORDER_PRICE {
+            return Err(AppError::BadRequest(format!(
+                "Price must not exceed {} (MAX_ORDER_PRICE)",
+                MAX_ORDER_PRICE
+            )));
+        }
+        if self.quantity > MAX_ORDER_QUANTITY {
+            return Err(AppError::BadRequest(format!(
+                "Quantity must not exceed {} (MAX_ORDER_QUANTITY)",
+                MAX_ORDER_QUANTITY
+            )));
         }
         Ok(())
     }
