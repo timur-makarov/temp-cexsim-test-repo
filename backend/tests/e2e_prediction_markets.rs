@@ -1755,3 +1755,41 @@ async fn test_prediction_market_input_validations_and_limits() {
         .unwrap();
     assert_eq!(res_group_empty_candidate.status(), StatusCode::BAD_REQUEST);
 }
+
+#[tokio::test]
+async fn test_anvil_harness_is_isolated() {
+    use testkit::AnvilTestServer;
+
+    let tracked = |rel: &str| {
+        std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(rel)).unwrap()
+    };
+    let contracts_before = tracked("contracts/addresses.json");
+    let frontend_before = tracked("frontend/src/contracts/addresses.json");
+
+    let (a, b) = tokio::join!(AnvilTestServer::start(), AnvilTestServer::start());
+    let (a, b) = (a.expect("first chain"), b.expect("second chain"));
+
+    assert_ne!(a.rpc_url, b.rpc_url, "chains must not share an RPC node");
+    for chain in [&a, &b] {
+        assert!(!chain.addresses.ctf_exchange.is_empty());
+        let code = rpc_call(&chain.rpc_url, "eth_getCode", json!([chain.addresses.ctf_exchange, "latest"])).await;
+        let code = code.as_str().unwrap_or("0x");
+        assert!(code.len() > 2, "ctf_exchange has no code on {}", chain.rpc_url);
+    }
+
+    assert_eq!(contracts_before, tracked("contracts/addresses.json"));
+    assert_eq!(frontend_before, tracked("frontend/src/contracts/addresses.json"));
+}
+
+async fn rpc_call(url: &str, method: &str, params: serde_json::Value) -> serde_json::Value {
+    let res: serde_json::Value = Client::new()
+        .post(url)
+        .json(&json!({"jsonrpc": "2.0", "method": method, "params": params, "id": 1}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    res["result"].clone()
+}

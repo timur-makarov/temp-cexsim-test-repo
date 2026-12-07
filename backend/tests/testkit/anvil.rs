@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use tokio::sync::OnceCell;
 use tracing::info;
@@ -18,6 +19,8 @@ pub struct AnvilTestServer {
     pub operator_private_key: String,
     pub operator_address: String,
     pub blockchain_client: BlockchainClient,
+    /// Temporary directory holding this chain's copy of `contracts/` (with its addresses.json).
+    pub work_dir: PathBuf,
     _child: Option<Child>,
 }
 
@@ -27,6 +30,7 @@ impl Drop for AnvilTestServer {
             let _ = child.kill();
             let _ = child.wait();
         }
+        let _ = std::fs::remove_dir_all(&self.work_dir);
     }
 }
 
@@ -55,83 +59,84 @@ impl AnvilTestServer {
         let operator_address = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266".to_string();
         let chain_id = 31337u64;
 
-        let port = 8545;
-        let rpc_url = std::env::var("POLYGON_RPC_URL")
-            .unwrap_or_else(|_| format!("http://127.0.0.1:{}", port));
+        // A node given by POLYGON_RPC_URL is used as is. Otherwise anvil gets a port the OS says is free.
+        let (child, effective_rpc) = match external_rpc_url() {
+            Some(url) => {
+                info!("Using RPC node from POLYGON_RPC_URL at {}", url);
+                (None, url.clone())
+            }
+            None => {
+                let mut last_err = String::new();
+                let mut started = None;
+                for _ in 0..3 {
+                    let port = free_port()?;
+                    let url = format!("http://127.0.0.1:{}", port);
+                    info!("Spawning Anvil process on port {}...", port);
+                    let mut child = Command::new(&anvil_bin)
+                        .args(["--port", &port.to_string(), "--chain-id", "31337", "--silent"])
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .spawn()
+                        .map_err(|e| format!("Failed to spawn anvil ({:?}): {}", anvil_bin, e))?;
 
-        // Check if an RPC node is already responsive
-        let (child, effective_rpc) = if is_rpc_live(&rpc_url).await {
-            info!("Connected to existing RPC node at {}", rpc_url);
-            (None, rpc_url)
-        } else {
-            info!("Spawning Anvil process on port {}...", port);
-            let child = Command::new(&anvil_bin)
-                .args(["--port", &port.to_string(), "--chain-id", "31337", "--silent"])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-                .map_err(|e| format!("Failed to spawn anvil ({:?}): {}", anvil_bin, e))?;
-
-            let url = format!("http://127.0.0.1:{}", port);
-
-            // Wait for anvil to be responsive
-            let mut ready = false;
-            for _ in 0..50 {
-                tokio::time::sleep(Duration::from_millis(100)).await;
-                if is_rpc_live(&url).await {
-                    ready = true;
-                    break;
+                    let mut ready = false;
+                    for _ in 0..50 {
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                        if matches!(child.try_wait(), Ok(Some(_))) {
+                            break; // anvil exited, e.g. the port was taken in the meantime
+                        }
+                        if is_rpc_live(&url).await {
+                            ready = true;
+                            break;
+                        }
+                    }
+                    if ready {
+                        started = Some((child, url));
+                        break;
+                    }
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    last_err = format!("Anvil did not become ready on {}", url);
                 }
+                let (child, url) = started.ok_or(last_err)?;
+                (Some(child), url)
             }
-
-            if !ready {
-                return Err("Timed out waiting for Anvil node to become ready".into());
-            }
-
-            (Some(child), url)
         };
 
-        // Deploy contracts via scripts/deploy.sh or forge script
-        let workspace_root = find_workspace_root().unwrap_or_else(|| PathBuf::from("."));
-        let deploy_script = workspace_root.join("scripts").join("deploy.sh");
-        let contracts_dir = workspace_root.join("contracts");
+        // Deploy from a private copy of contracts/ so the forge script's addresses.json
+        // lands outside the tracked tree.
+        let contracts_src = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("contracts");
+        let work_dir = unique_temp_dir()?;
+        let contracts_dir = work_dir.join("contracts");
+        copy_dir(&contracts_src, &contracts_dir)
+            .map_err(|e| format!("Failed to copy contracts/: {}", e))?;
 
-        if deploy_script.exists() {
-            info!("Executing {}...", deploy_script.display());
-            let status = Command::new("sh")
-                .arg(&deploy_script)
-                .env("POLYGON_RPC_URL", &effective_rpc)
-                .env("OPERATOR_PRIVATE_KEY", &operator_private_key)
-                .env("OPERATOR_ADDR", &operator_address)
-                .current_dir(&workspace_root)
-                .status()
-                .map_err(|e| format!("Failed to run deploy.sh: {}", e))?;
-
-            if !status.success() {
-                return Err("scripts/deploy.sh failed".into());
-            }
-        } else {
-            info!("Executing forge script in {}...", contracts_dir.display());
-            let status = Command::new(&forge_bin)
-                .args([
-                    "script",
-                    "script/DeployFullStack.s.sol:DeployFullStackScript",
-                    "--rpc-url",
-                    &effective_rpc,
-                    "--broadcast",
-                    "--private-key",
-                    &operator_private_key,
-                    "--sig",
-                    "run(address)",
-                    &operator_address,
-                ])
-                .current_dir(&contracts_dir)
-                .status()
-                .map_err(|e| format!("Failed to run forge script: {}", e))?;
-
-            if !status.success() {
-                return Err("forge script DeployFullStack.s.sol failed".into());
-            }
+        info!("Executing forge script in {}...", contracts_dir.display());
+        let output = Command::new(&forge_bin)
+            .args([
+                "script",
+                "script/DeployFullStack.s.sol:DeployFullStackScript",
+                "--rpc-url",
+                &effective_rpc,
+                "--broadcast",
+                "--private-key",
+                &operator_private_key,
+                "--sig",
+                "run(address)",
+                &operator_address,
+            ])
+            .current_dir(&contracts_dir)
+            .output()
+            .map_err(|e| format!("Failed to run forge script: {}", e))?;
+        if !output.status.success() {
+            return Err(format!(
+                "forge script DeployFullStack.s.sol failed:\n{}\n{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            )
+            .into());
         }
 
         // Load deployed addresses
@@ -156,6 +161,7 @@ impl AnvilTestServer {
             operator_private_key,
             operator_address,
             blockchain_client,
+            work_dir,
             _child: child,
         })
     }
@@ -164,6 +170,10 @@ impl AnvilTestServer {
 /// Spawns an in-memory test server connected to the live Anvil node and deployed contracts
 pub async fn spawn_test_server_with_anvil() -> (String, Arc<AnvilTestServer>, sqlx::Pool<sqlx::Sqlite>) {
     let anvil = AnvilTestServer::get_or_init().await;
+
+    // The app reads contract addresses from `contracts/addresses.json` relative to the
+    // working directory and prefers them over env vars; point it at this chain's copy.
+    std::env::set_current_dir(&anvil.work_dir).expect("Failed to enter harness work dir");
 
     // Ensure environment variables point to live anvil node and addresses
     std::env::set_var("POLYGON_RPC_URL", &anvil.rpc_url);
@@ -248,15 +258,44 @@ fn find_foundry_bin(bin_name: &str) -> Option<String> {
     None
 }
 
-fn find_workspace_root() -> Option<PathBuf> {
-    let mut curr = std::env::current_dir().ok()?;
-    for _ in 0..5 {
-        if curr.join("contracts").exists() && curr.join("Cargo.toml").exists() {
-            return Some(curr);
+/// POLYGON_RPC_URL as it was before this harness exported its own node into the env.
+fn external_rpc_url() -> &'static Option<String> {
+    static EXTERNAL: OnceLock<Option<String>> = OnceLock::new();
+    EXTERNAL.get_or_init(|| std::env::var("POLYGON_RPC_URL").ok())
+}
+
+fn free_port() -> Result<u16, Box<dyn std::error::Error + Send + Sync>> {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+    Ok(listener.local_addr()?.port())
+}
+
+fn unique_temp_dir() -> Result<PathBuf, Box<dyn std::error::Error + Send + Sync>> {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let dir = std::env::temp_dir().join(format!(
+        "market-e2e-{}-{}",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::SeqCst)
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir)?;
+    Ok(dir)
+}
+
+/// Recursive copy; skips `broadcast/` and any `.git` entries.
+fn copy_dir(src: &Path, dst: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dst)?;
+    for entry in std::fs::read_dir(src)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if name == "broadcast" || name == ".git" {
+            continue;
         }
-        if !curr.pop() {
-            break;
+        let to = dst.join(&name);
+        if entry.file_type()?.is_dir() {
+            copy_dir(&entry.path(), &to)?;
+        } else {
+            std::fs::copy(entry.path(), &to)?;
         }
     }
-    None
+    Ok(())
 }
