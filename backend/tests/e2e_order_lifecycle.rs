@@ -188,3 +188,88 @@ async fn test_cex_style_0_01_pct_tick_depth_aggregation() {
     assert_eq!(depth.asks[1].quantity, 25);
     assert_eq!(depth.asks[1].order_count, 1);
 }
+
+#[tokio::test]
+async fn test_order_size_upper_bounds() {
+    let app = TestApp::spawn().await;
+    let order = |order_type: &str, price: i64, quantity: i64| {
+        json!({
+            "symbol": "BTC-USD",
+            "side": "BUY",
+            "order_type": order_type,
+            "price": price,
+            "quantity": quantity
+        })
+    };
+
+    let resp = app.place_order_raw(&order("LIMIT", 1_000_000_001, 1)).await;
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    let body = resp.text().await.unwrap();
+    assert!(
+        body.contains("Price must not exceed 1000000000"),
+        "price message names its bound: {body}"
+    );
+
+    let resp = app.place_order_raw(&order("LIMIT", 50000, 1_000_001)).await;
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    let body = resp.text().await.unwrap();
+    assert!(
+        body.contains("Quantity must not exceed 1000000"),
+        "quantity message names its bound: {body}"
+    );
+
+    let resp = app.place_order_raw(&order("MARKET", 0, 1_000_001)).await;
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    let body = resp.text().await.unwrap();
+    assert!(
+        body.contains("Quantity must not exceed 1000000"),
+        "market quantity message names its bound: {body}"
+    );
+
+    let resp = app
+        .place_order_raw(&order("LIMIT", 1_000_000_000, 1_000_000))
+        .await;
+    assert!(
+        resp.status().is_success(),
+        "bounds are inclusive: {}",
+        resp.status()
+    );
+
+    let resp = app.place_order_raw(&order("LIMIT", i64::MAX, 2)).await;
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+
+    // The server still answers.
+    let resp = app.place_order_raw(&order("LIMIT", 50000, 1)).await;
+    assert!(resp.status().is_success(), "{}", resp.status());
+}
+
+#[tokio::test]
+async fn test_position_over_quantity_bound_can_be_closed() {
+    let app = TestApp::spawn().await;
+    let symbol = "BTC-USD";
+    let maker = app.create_user_success("bound_maker").await;
+    let trader = app.create_user_success("bound_trader").await;
+
+    for _ in 0..2 {
+        app.place_limit_order_as(&maker.id, symbol, OrderSide::Sell, 5000000, 1_000_000)
+            .await;
+        app.place_limit_order_as(&maker.id, symbol, OrderSide::Buy, 4900000, 1_000_000)
+            .await;
+    }
+
+    // Two orders, each within the bound, build a position over it.
+    for _ in 0..2 {
+        let (status, _) = app
+            .place_limit_order_as(&trader.id, symbol, OrderSide::Buy, 5000000, 1_000_000)
+            .await;
+        assert_eq!(status, StatusCode::CREATED);
+    }
+    let positions = app.get_positions_as(&trader.id).await;
+    assert_eq!(positions[0].quantity, 2_000_000);
+
+    // Closing it is not a client-sized order: the quantity bound does not apply.
+    let close_res = app.close_position_success(&trader.id, symbol).await;
+    assert_eq!(close_res.closed_quantity, 2_000_000);
+    assert_eq!(close_res.order.status, OrderStatus::Filled);
+    assert!(app.get_positions_as(&trader.id).await.is_empty());
+}

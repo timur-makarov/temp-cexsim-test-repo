@@ -26,7 +26,16 @@ impl OrderService {
         req: PlaceOrderRequest,
     ) -> Result<PlaceOrderResponse, AppError> {
         req.validate()?;
+        self.execute_order(user_id, req).await
+    }
 
+    /// Match and store an order that is already validated. `close_position` calls this directly:
+    /// a position may exceed MAX_ORDER_QUANTITY (several allowed orders add up), and must stay closable.
+    async fn execute_order(
+        &self,
+        user_id: &str,
+        req: PlaceOrderRequest,
+    ) -> Result<PlaceOrderResponse, AppError> {
         let now = Utc::now().timestamp_millis();
         let taker_id = Uuid::new_v4().to_string();
         let symbol = req.symbol.trim().to_uppercase();
@@ -335,7 +344,8 @@ impl OrderService {
             quantity: close_qty,
         };
 
-        let order_res = self.place_order(user_id, req).await?;
+        req.validate_basic()?;
+        let order_res = self.execute_order(user_id, req).await?;
 
         let msg = format!(
             "Position of {} {} closed with {} order",
