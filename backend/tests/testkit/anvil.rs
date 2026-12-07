@@ -73,7 +73,13 @@ impl AnvilTestServer {
                     let url = format!("http://127.0.0.1:{}", port);
                     info!("Spawning Anvil process on port {}...", port);
                     let mut child = Command::new(&anvil_bin)
-                        .args(["--port", &port.to_string(), "--chain-id", "31337", "--silent"])
+                        .args([
+                            "--port",
+                            &port.to_string(),
+                            "--chain-id",
+                            "31337",
+                            "--silent",
+                        ])
                         .stdout(Stdio::null())
                         .stderr(Stdio::null())
                         .spawn()
@@ -168,7 +174,8 @@ impl AnvilTestServer {
 }
 
 /// Spawns an in-memory test server connected to the live Anvil node and deployed contracts
-pub async fn spawn_test_server_with_anvil() -> (String, Arc<AnvilTestServer>, sqlx::Pool<sqlx::Sqlite>) {
+pub async fn spawn_test_server_with_anvil(
+) -> (String, Arc<AnvilTestServer>, sqlx::Pool<sqlx::Sqlite>) {
     let anvil = AnvilTestServer::get_or_init().await;
 
     // The app reads contract addresses from `contracts/addresses.json` relative to the
@@ -182,7 +189,10 @@ pub async fn spawn_test_server_with_anvil() -> (String, Arc<AnvilTestServer>, sq
     std::env::set_var("CTF_EXCHANGE_ADDRESS", &anvil.addresses.ctf_exchange);
     std::env::set_var("MAKAR_COIN_ADDRESS", &anvil.addresses.makar_coin);
     std::env::set_var("TEST_ORACLE_ADDRESS", &anvil.addresses.test_oracle);
-    std::env::set_var("CONDITIONAL_TOKENS_ADDRESS", &anvil.addresses.conditional_tokens);
+    std::env::set_var(
+        "CONDITIONAL_TOKENS_ADDRESS",
+        &anvil.addresses.conditional_tokens,
+    );
     std::env::set_var("ACCOUNT_FACTORY_ADDRESS", &anvil.addresses.account_factory);
 
     let pool = market::platform::database::create_pool("sqlite::memory:")
@@ -204,7 +214,6 @@ pub async fn spawn_test_server_with_anvil() -> (String, Arc<AnvilTestServer>, sq
 
     (format!("http://{}", addr), anvil, pool)
 }
-
 
 async fn is_rpc_live(url: &str) -> bool {
     let client = reqwest::Client::builder()
@@ -248,7 +257,11 @@ fn find_foundry_bin(bin_name: &str) -> Option<String> {
     }
 
     // 3. Check fallback common locations
-    for base in &["/Users/makar/.foundry/bin", "/root/.foundry/bin", "/usr/local/bin"] {
+    for base in &[
+        "/Users/makar/.foundry/bin",
+        "/root/.foundry/bin",
+        "/usr/local/bin",
+    ] {
         let p = Path::new(base).join(bin_name);
         if p.exists() {
             return Some(p.to_string_lossy().to_string());
