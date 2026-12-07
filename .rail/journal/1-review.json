@@ -1,0 +1,49 @@
+{
+  "schema": "review/v1",
+  "ticket": "1",
+  "runs": [
+    {
+      "run": 1,
+      "role": "review",
+      "patch_id": "ae9bdc669f46ba868067dfe4788083e0e40b8de6",
+      "head": "7f3278dfbf59",
+      "at": "2026-12-07T21:23:02Z",
+      "model": "claude-opus-5-5",
+      "cost_usd": 0.3320832,
+      "tokens": {
+        "in": 18,
+        "out": 3752,
+        "cache_read": 231456,
+        "cache_write": 26335
+      },
+      "summary": "The change has a blocking bug: a long or short position bigger than 1,000,000 can no longer be closed. I confirmed this by running a scratch test. Otherwise the new bounds and the new test match the Done Contract: the constants are in dto.rs, the bounds are inclusive, and a MARKET order with price 0 gets past the price check and is refused by the quantity bound, as the test expects. The amended contract only adds a note on why these bounds were chosen and drops no check. Besides the dto.rs validation and the test, I read service.rs place_order and close_position.",
+      "findings": [
+        {
+          "severity": "blocking",
+          "file": "backend/src/domains/order/dto.rs",
+          "line": 56,
+          "claim": "The new MAX_ORDER_QUANTITY check also runs when a position is closed: close_position (service.rs:327-338) builds a MARKET order whose quantity is the whole position and sends it through place_order, which calls validate(). A position built from two allowed 1,000,000 buys, or any stored position already over 1,000,000, now always gets 400 'Quantity must not exceed 1000000' and can never be closed through /positions/{symbol}/close. Fix: split the close into chunks of at most MAX_ORDER_QUANTITY, or apply the per-order bound only to client requests, not to the internal close order.",
+          "evidence": {
+            "command": "scratch test tests/scratch_close.rs: maker rests 2\u00d71_000_000 sells @5000000 and 2\u00d71_000_000 buys @4900000; trader places two LIMIT BUY 1_000_000 @5000000 (both 201), then POST /api/v1/positions/BTC-USD/close",
+            "output": "position quantity = 2000000\nclose status = 400 Bad Request ... url: \"http://127.0.0.1:38737/api/v1/positions/BTC-USD/close\", status: 400\nassertion `left == right` failed\n  left: 400\n right: 200",
+            "rerun": {
+              "exit": 2,
+              "output_tail": "/usr/bin/bash: -c: line 1: syntax error near unexpected token `('\n/usr/bin/bash: -c: line 1: `scratch test tests/scratch_close.rs: maker rests 2\u00d71_000_000 sells @5000000 and 2\u00d71_000_000 buys @4900000; trader places two LIMIT BUY 1_000_000 @5000000 (both 201), then POST /api/v1/positions/BTC-USD/close'"
+            },
+            "reproduced": false
+          },
+          "check": "An e2e test in e2e_market_orders_and_positions.rs that builds a position over MAX_ORDER_QUANTITY from several allowed orders and asserts that closing it answers 200 and leaves the position flat.",
+          "id": "F1"
+        },
+        {
+          "severity": "advisory",
+          "file": "backend/tests/e2e_order_lifecycle.rs",
+          "line": 205,
+          "claim": "The contract requires the 400 message to name the bound that was passed, but test_order_size_upper_bounds checks only the status codes. If the price and quantity messages were swapped or made generic, the test would still pass.",
+          "check": "Read the error body of the over-price and over-quantity responses and assert it contains 'MAX_ORDER_PRICE' or 'MAX_ORDER_QUANTITY' respectively.",
+          "id": "F2"
+        }
+      ]
+    }
+  ]
+}
