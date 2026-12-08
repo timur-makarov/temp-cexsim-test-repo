@@ -9,6 +9,9 @@ use tracing::info;
 use market::config::ContractAddresses;
 use market::domains::prediction_market::BlockchainClient;
 
+/// The value of `OPERATOR_API_KEY` the harness sets for the test server; tests read it from the env.
+const TEST_OPERATOR_API_KEY: &str = "test-operator-key";
+
 static ANVIL_INSTANCE: OnceCell<Arc<AnvilTestServer>> = OnceCell::const_new();
 
 #[allow(dead_code)]
@@ -127,6 +130,8 @@ impl AnvilTestServer {
                 "--rpc-url",
                 &effective_rpc,
                 "--broadcast",
+                // One transaction at a time: forge's parallel sends can leave nonce gaps that hang it.
+                "--slow",
                 "--private-key",
                 &operator_private_key,
                 "--sig",
@@ -194,6 +199,7 @@ pub async fn spawn_test_server_with_anvil(
         &anvil.addresses.conditional_tokens,
     );
     std::env::set_var("ACCOUNT_FACTORY_ADDRESS", &anvil.addresses.account_factory);
+    std::env::set_var("OPERATOR_API_KEY", TEST_OPERATOR_API_KEY);
 
     let pool = market::platform::database::create_pool("sqlite::memory:")
         .await

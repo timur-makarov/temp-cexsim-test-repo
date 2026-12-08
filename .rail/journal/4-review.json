@@ -1,0 +1,68 @@
+{
+  "schema": "review/v1",
+  "ticket": "4",
+  "runs": [
+    {
+      "run": 1,
+      "role": "review",
+      "patch_id": "7a534479112e15a7e1dfe4465c4796795edce925",
+      "head": "ed3cd31c0bb4",
+      "at": "2026-12-07T23:53:10Z",
+      "model": "claude-opus-5-5",
+      "cost_usd": 0.428382,
+      "tokens": {
+        "in": 12,
+        "out": 2991,
+        "cache_read": 187650,
+        "cache_write": 41373
+      },
+      "summary": "I read the whole diff against the Done Contract. I ran the lib unit tests (9 passed: operator_auth, the RLP scalar and the operator-tx retry mock), and I ran the contract check against a real anvil (test_resolve_requires_operator_key ... ok). The extractor runs before the Json body. A wrong or missing key gets AppError::Unauthorized, an empty or unset key gets Forbidden, and both use the API's usual error body. The key is compared through SHA3 digests with no early exit, so the time does not depend on the key. The variable is read in the domain, not in config.rs. I grepped for other ways to resolve: only the two handlers call service.resolve_market and resolve_market_group, and no test, script, Rail check or doc outside the frontend (out of scope) calls a resolve endpoint. The fix to the r/s RLP encoding is correct: there are no leading zeros, and an empty value gives 0x80. eip712.rs only parses signatures, so it does not have the same bug. The contract amend only added blockchain.rs to the scope and weakened no check. I found nothing to report.",
+      "findings": [],
+      "kinds": [
+        {
+          "kind": "access",
+          "file": "backend/src/domains/prediction_market/operator_auth.rs",
+          "line": 18,
+          "why": "Adds a new credential, the X-Operator-Key header checked against OPERATOR_API_KEY, that gates both resolve endpoints. Without it the endpoints answer 401, and they answer 403 when the server has no key."
+        },
+        {
+          "kind": "external-effect",
+          "file": "backend/src/domains/prediction_market/blockchain.rs",
+          "line": 1067,
+          "why": "Changes the encoding of the r/s signature values in the raw transactions the operator key signs and broadcasts on chain."
+        }
+      ]
+    },
+    {
+      "run": 2,
+      "role": "review",
+      "patch_id": "28e3f6cb31272f205dddfc9f305e85113e27c222",
+      "head": "e663e0238e9d",
+      "at": "2026-12-08T00:01:10Z",
+      "model": "claude-opus-5-5",
+      "cost_usd": 0.4127884,
+      "tokens": {
+        "in": 16,
+        "out": 4405,
+        "cache_read": 256762,
+        "cache_write": 34159
+      },
+      "summary": "I found no problems. I checked every Done Contract item against the code and ran the ticket's check plus the new unit tests, and all passed: `test_resolve_requires_operator_key` and the 6 new unit tests in `operator_auth`, `rlp_tests` and `operator_tx_retry_tests`. Both resolve routes are only registered in `prediction_market_routes`, and the new `OperatorAuth` check is the first argument of both handlers, so a wrong or missing key is rejected before the path, the body or the service is touched. The key comparison hashes both values before comparing them, so its timing does not leak the key. `OPERATOR_API_KEY` is read only in the prediction market domain, not in `config.rs`. When it is unset or empty the server answers 403; a missing or wrong key gets 401 with the error body the API already uses (`AppError` in `error.rs` maps it to `UNAUTHORIZED`). The existing tests that resolve markets now send the key, and the test harness sets it. The new e2e test reads the market and the group back through the API to confirm the 401 calls resolved nothing. The prediction market handlers have no utoipa annotations, so that contract item does not apply. The fix for signing transactions (`rlp_encode_scalar`) correctly drops leading zero bytes from r and s, and the unsigned payload is unchanged. The later edit to the ticket only added `blockchain.rs` to the files in scope; it did not weaken any check. The `sha3` dependency was already in the project.",
+      "findings": [],
+      "kinds": [
+        {
+          "kind": "access",
+          "file": "backend/src/domains/prediction_market/operator_auth.rs",
+          "line": 25,
+          "why": "Adds a new credential, the OPERATOR_API_KEY environment variable checked against the X-Operator-Key header, which now decides who may resolve a market or a group; a deployment without it refuses every resolve with 403."
+        },
+        {
+          "kind": "external-effect",
+          "file": "backend/src/domains/prediction_market/blockchain.rs",
+          "line": 1067,
+          "why": "Changes how r and s are encoded in the operator-signed transactions broadcast on chain (it drops leading zero bytes); these are the transactions that report outcomes to the TestOracle and settle positions."
+        }
+      ]
+    }
+  ]
+}

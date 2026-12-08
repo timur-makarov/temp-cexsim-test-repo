@@ -246,9 +246,15 @@ impl BlockchainClient {
     }
 
     /// Wait for an on-chain transaction receipt and ensure status is successful (0x1)
-    pub async fn wait_for_transaction_receipt(&self, tx_hash: &str) -> Result<serde_json::Value, String> {
+    pub async fn wait_for_transaction_receipt(
+        &self,
+        tx_hash: &str,
+    ) -> Result<serde_json::Value, String> {
         for _ in 0..60 {
-            match self.rpc_call("eth_getTransactionReceipt", json!([tx_hash])).await {
+            match self
+                .rpc_call("eth_getTransactionReceipt", json!([tx_hash]))
+                .await
+            {
                 Ok(receipt) if !receipt.is_null() => {
                     if let Some(status_str) = receipt.get("status").and_then(|s| s.as_str()) {
                         if status_str == "0x0" || status_str == "0" {
@@ -311,10 +317,16 @@ impl BlockchainClient {
                             {
                                 Ok(tx_hash_val) => {
                                     if let Some(tx_hash) = tx_hash_val.as_str() {
-                                        info!("✅ Real on-chain transaction broadcast: {}", tx_hash);
+                                        info!(
+                                            "✅ Real on-chain transaction broadcast: {}",
+                                            tx_hash
+                                        );
                                         match self.wait_for_transaction_receipt(tx_hash).await {
                                             Ok(_) => {
-                                                info!("✅ Transaction confirmed on-chain: {}", tx_hash);
+                                                info!(
+                                                    "✅ Transaction confirmed on-chain: {}",
+                                                    tx_hash
+                                                );
                                                 return Ok(tx_hash.to_string());
                                             }
                                             Err(receipt_err) => {
@@ -336,7 +348,8 @@ impl BlockchainClient {
                                         e
                                     );
                                     last_error = e;
-                                    tokio::time::sleep(Duration::from_millis(50 * (attempt + 1))).await;
+                                    tokio::time::sleep(Duration::from_millis(50 * (attempt + 1)))
+                                        .await;
                                 }
                             }
                         }
@@ -969,6 +982,13 @@ fn rlp_encode_u64(val: u64) -> Vec<u8> {
     rlp_encode_bytes(&bytes)
 }
 
+/// RLP of a big-endian unsigned integer: no leading zero bytes (a signature's r and s are 32 bytes
+/// wide, but about 1 in 128 of them start with 0x00, and nodes reject that as a non-canonical integer).
+fn rlp_encode_scalar(be: &[u8]) -> Vec<u8> {
+    let start = be.iter().position(|b| *b != 0).unwrap_or(be.len());
+    rlp_encode_bytes(&be[start..])
+}
+
 fn rlp_encode_list(items: &[Vec<u8>]) -> Vec<u8> {
     let total_payload_len: usize = items.iter().map(|i| i.len()).sum();
     let mut res = Vec::new();
@@ -1044,9 +1064,147 @@ pub fn sign_eip155_transaction(
         rlp_encode_u64(value),
         rlp_encode_bytes(data),
         rlp_encode_u64(v),
-        rlp_encode_bytes(&r_bytes),
-        rlp_encode_bytes(&s_bytes),
+        rlp_encode_scalar(&r_bytes),
+        rlp_encode_scalar(&s_bytes),
     ];
 
     rlp_encode_list(&signed_items)
+}
+
+#[cfg(test)]
+mod rlp_tests {
+    use super::*;
+
+    #[test]
+    fn scalar_drops_leading_zero_bytes() {
+        assert_eq!(
+            rlp_encode_scalar(&[0, 0, 0x12, 0x34]),
+            vec![0x82, 0x12, 0x34]
+        );
+        assert_eq!(rlp_encode_scalar(&[0, 0x05]), vec![0x05]);
+        assert_eq!(rlp_encode_scalar(&[0, 0]), vec![0x80]);
+        assert_eq!(rlp_encode_scalar(&[0x80, 0x01]), vec![0x82, 0x80, 0x01]);
+    }
+
+    /// Splits the items of an RLP list of byte strings.
+    fn list_items(rlp: &[u8]) -> Vec<Vec<u8>> {
+        let (mut pos, end) = match rlp[0] {
+            0xc0..=0xf7 => (1, 1 + (rlp[0] - 0xc0) as usize),
+            b => {
+                let n = (b - 0xf7) as usize;
+                let len = rlp[1..=n]
+                    .iter()
+                    .fold(0usize, |a, x| (a << 8) | *x as usize);
+                (1 + n, 1 + n + len)
+            }
+        };
+        let mut items = Vec::new();
+        while pos < end {
+            let (start, len) = match rlp[pos] {
+                0x00..=0x7f => (pos, 1),
+                b @ 0x80..=0xb7 => (pos + 1, (b - 0x80) as usize),
+                b => {
+                    let n = (b - 0xb7) as usize;
+                    let len = rlp[pos + 1..=pos + n]
+                        .iter()
+                        .fold(0usize, |a, x| (a << 8) | *x as usize);
+                    (pos + 1 + n, len)
+                }
+            };
+            items.push(rlp[start..start + len].to_vec());
+            pos = start + len;
+        }
+        items
+    }
+
+    #[test]
+    fn signed_transaction_signature_is_canonical_for_every_nonce() {
+        let key = SigningKey::from_slice(&[7u8; 32]).unwrap();
+        let mut saw_short = false;
+        for nonce in 0..4000u64 {
+            let raw = sign_eip155_transaction(nonce, 1, 21_000, &[1u8; 20], 0, &[], 31337, &key);
+            let items = list_items(&raw);
+            assert_eq!(items.len(), 9);
+            for scalar in [&items[7], &items[8]] {
+                assert_ne!(
+                    scalar.first(),
+                    Some(&0),
+                    "leading zero in r/s at nonce {nonce}"
+                );
+                saw_short |= scalar.len() < 32;
+            }
+        }
+        assert!(
+            saw_short,
+            "no nonce produced a short r or s: the test proves nothing"
+        );
+    }
+}
+
+#[cfg(test)]
+mod operator_tx_retry_tests {
+    use super::*;
+    use axum::{routing::post, Json, Router};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    /// A node that refuses the first `refusals` raw transactions, then accepts and confirms them.
+    async fn spawn_node(refusals: usize) -> (String, Arc<AtomicUsize>) {
+        let sends = Arc::new(AtomicUsize::new(0));
+        let counter = sends.clone();
+        let app = Router::new().route(
+            "/",
+            post(move |Json(req): Json<serde_json::Value>| {
+                let counter = counter.clone();
+                async move {
+                    let result = match req["method"].as_str().unwrap_or_default() {
+                        "eth_getTransactionCount" => json!("0x0"),
+                        "eth_gasPrice" => json!("0x1"),
+                        "eth_sendRawTransaction" => {
+                            if counter.fetch_add(1, Ordering::SeqCst) < refusals {
+                                return Json(json!({
+                                    "jsonrpc": "2.0", "id": 1,
+                                    "error": { "code": -32602, "message": "Failed to decode transaction" }
+                                }));
+                            }
+                            json!("0xabc")
+                        }
+                        _ => json!({ "status": "0x1" }),
+                    };
+                    Json(json!({ "jsonrpc": "2.0", "id": 1, "result": result }))
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (url, sends)
+    }
+
+    fn client(url: String) -> BlockchainClient {
+        let key = format!("0x{}", "11".repeat(32));
+        BlockchainClient::new(url, String::new(), String::new(), key, 31337)
+    }
+
+    #[tokio::test]
+    async fn operator_tx_is_sent_again_after_the_node_refuses_it() {
+        let (url, sends) = spawn_node(2).await;
+        let tx = client(url)
+            .send_operator_tx(&format!("0x{}", "22".repeat(20)), &[], 21_000)
+            .await;
+        assert_eq!(tx.unwrap(), "0xabc");
+        assert_eq!(sends.load(Ordering::SeqCst), 3);
+    }
+
+    #[tokio::test]
+    async fn operator_tx_gives_up_after_five_refusals() {
+        let (url, sends) = spawn_node(usize::MAX).await;
+        let err = client(url)
+            .send_operator_tx(&format!("0x{}", "22".repeat(20)), &[], 21_000)
+            .await
+            .unwrap_err();
+        assert!(err.contains("after 5 attempts"), "{err}");
+        assert!(err.contains("Failed to decode transaction"), "{err}");
+        assert_eq!(sends.load(Ordering::SeqCst), 5);
+    }
 }

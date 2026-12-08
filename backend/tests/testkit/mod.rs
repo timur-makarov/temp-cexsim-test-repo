@@ -113,10 +113,7 @@ impl TestApp {
     pub async fn place_order_raw(&self, payload: &serde_json::Value) -> reqwest::Response {
         self.client
             .post(format!("{}/api/v1/orders", self.base_url))
-            .header(
-                "Authorization",
-                format!("Bearer {}", self.default_user.id),
-            )
+            .header("Authorization", format!("Bearer {}", self.default_user.id))
             .json(payload)
             .send()
             .await
