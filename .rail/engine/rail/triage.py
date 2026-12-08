@@ -204,12 +204,13 @@ def settled(project):
 def raise_at_ship(project, f, run, ref, patch_id):
     """After a ship's checks passed: one `question` event for each fact a type finds about this patch and has not
     asked about yet. Returns False when an answer that stops the change still stands for this patch: the step `triage`
-    fails again with no run, because nothing the answer was about has changed. An amend of the contract after the
-    answer raises the question again, since the contract is part of what was asked."""
+    fails again with no run, once for each such answer, because nothing the answers were about has changed, and no
+    new question is raised. An amend of the contract after an answer raises its question again, since the contract
+    is part of what was asked."""
     t = f.t
     before = asked(t.events)
     amended = max((i for i, e in enumerate(t.events) if e.get("event") == "amended"), default=-1)
-    number = len(before)
+    stand, new = [], []
     for kind in QUESTIONS.values():
         if kind["at"] != "ship":
             continue
@@ -218,19 +219,24 @@ def raise_at_ship(project, f, run, ref, patch_id):
             same = [q for q in every if q.get("patch_id") == patch_id]
             last = same[-1] if same else None
             if last and then(last) in (STOP, WAIT) and last["answer"]["at_index"] > amended:
-                x = stop_facts(t.events, last["id"])
-                run.record("triage", False, patch_id, f"{last['id']} {kind['id']}: {x['answer']}", output=stop_said(x),
-                           signed=f"{kind['id']}: {x['answer']}", question=last["id"], type=kind["id"])
-                return False
+                stand.append((kind, last))
+                continue
             if last and (not last["answer"] or then(last) == GO):
                 continue  # asked about this patch already: open, or let through
             if any(then(q) == GO and q["answer"]["at_index"] > amended and
                    (kind["once"] or fact.get("same") and (q.get("fact") or {}).get("same") == fact["same"])
                    for q in every):
                 continue  # let through on an earlier patch, the same line or the same fact, under the contract as it stands
-            number += 1
-            run.events.append(event(t.id, "question", id=f"Q{number}", type=kind["id"], patch_id=patch_id,
-                                    key=fact["key"], fact={k: v for k, v in fact.items() if k != "key"}))
+            new.append((kind, fact))
+    for kind, last in stand:
+        x = stop_facts(t.events, last["id"])
+        run.record("triage", False, patch_id, f"{last['id']} {kind['id']}: {x['answer']}", output=stop_said(x),
+                   signed=f"{kind['id']}: {x['answer']}", question=last["id"], type=kind["id"])
+    if stand:
+        return False
+    for number, (kind, fact) in enumerate(new, len(before) + 1):
+        run.events.append(event(t.id, "question", id=f"Q{number}", type=kind["id"], patch_id=patch_id,
+                                key=fact["key"], fact={k: v for k, v in fact.items() if k != "key"}))
     return True
 
 

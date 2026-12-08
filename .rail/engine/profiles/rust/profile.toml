@@ -73,6 +73,8 @@ fix = "Do what the rule's message asks."
 [[sensors]]
 id = "rust-untested"
 command = 'python3 "$RAIL_ENGINE/sensors/untested_rust.py"'
+runs_tests = true   # it runs the project's tests itself: left out of a ship whose tests failed, and with --tests
+                    # its run is the `tests` part of the project's verify too (rail docs sensors)
 tools = ["llvm-tools"]
 tests = false
 fix = "Write a test that runs the line. Delete a line nothing can reach; where it has to stay (a guard the compiler or the linter asks for), keep it and say in a SENSOR comment why nothing reaches it."

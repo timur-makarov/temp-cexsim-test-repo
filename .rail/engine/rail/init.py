@@ -33,6 +33,8 @@ from rail.cli import main  # noqa: E402
 sys.exit(main())
 '''
 
+# Not tested with a model run: in step 1, what to do with a part that is red on the base, the `fix` and the `tests`
+# an entry must name again, and the planted mistake; and the last step's pointer to environment-setup.sh.
 # Not tested with a model run: the clause "so a person merges it" in step 3 below, which said before that a person
 # also approves the contract; and step 1, which said before that rail init wrote each language's commands into
 # [commands]. Not tested with a model run: the step on the product.
@@ -47,7 +49,12 @@ once by reading and merging one pull request. {projects}Read the repository to l
    is not right:
    - a [[projects]] entry with a derived project's `name` puts the repository's own `setup` or `verify` in the
      default's place. Do that where a Makefile target, a package.json script or a CI step already runs a part
-     (tests, lint, types, format), because it holds what the project knows;
+     (tests, lint, types, format), because it holds what the project knows. An entry that replaces `verify` drops
+     the default's `fix` step: name `fix` in the entry again. It also needs `tests`, the command of its verify that
+     runs the tests: Rail's sensor for added lines that no test runs measures that command, and is left out for a
+     project whose entry names none. Where a part of the project's own command is red on
+     {base} today (a formatter, a linter, a test that fails at random), leave that part out, say so in the pull
+     request, and list one ticket there that makes it green and puts it back;
    - an entry with a new `name` declares a part of the repository that no manifest marks: its `paths`, and the
      `setup` and `verify` that check it. `uses` names the projects it depends on where no import shows that, such
      as a frontend that calls a backend's API: a change in a used project runs the user's checks too;
@@ -55,7 +62,8 @@ once by reading and merging one pull request. {projects}Read the repository to l
      own: a secret scan over the branch's commits ($RAIL_BASE..HEAD; RAIL_BASE is set for every command);
    - [commands] `provision` installs, as root, what those commands need that this machine lacks: scanners, CLIs,
      services. It runs once per cloud machine and on each CI runner. Install the tools now with the command you
-     write there, and run each project's commands until they pass.
+     write there, and run each project's commands until they pass. Then see each check fail once on a mistake you
+     plant and take out again: a check that cannot fail checks nothing.
 2. ARCHITECTURE.md with a `## Areas` table: | Area | Paths | Holds |, one row per area. Paths are globs, separated
    by commas; Holds says what lives there in a bug reporter's words. Cover every directory at depth {depth}; hidden
    directories such as .rail and .claude need no row, and neither do files at the root. At most 150 lines.
@@ -92,8 +100,9 @@ the person can do, because a cloud session can't change a repository's settings:
   rail check and a pull request on {base}, and allows squash merges only;
 - in Settings > General > Pull Requests: allow squash merging with "Pull request title and description" as the
   default message, and turn on "Automatically delete head branches".
-Finally run `rail doctor`. It prints the lines for the cloud environment's setup script: propose them with your
-environment tool, so the person approves them once and every later session starts ready."""
+Finally run `rail doctor`, and propose the lines of .rail/engine/environment-setup.sh for the cloud
+environment's setup script with your environment tool, so the person approves them once and every later session
+starts ready (doctor prints those lines only while this machine is not provisioned)."""
 
 
 INCLUDE = re.compile(r"^<!-- include (.+?) -->$", re.M)

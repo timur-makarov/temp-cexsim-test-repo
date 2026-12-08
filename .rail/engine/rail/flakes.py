@@ -15,10 +15,11 @@ STEPS = ("verify", "checks")
 _FAILED = re.compile(r": (?:exit \d+|timeout|command not found|found but could not be run)$")
 
 
-def _key(e):
-    """What names the command of a step event: a check's own line (its detail, less how it ended), or `verify`."""
+def command_of(e):
+    """What names the command of a step or flake event: a check's own line (its detail, less how it ended), or the
+    verify step, with the part where the step's project runs its verify in parts (`verify:api (lint)`)."""
     if e.get("step") != "checks":
-        return e.get("step")
+        return f"{e.get('step')} ({e['part']})" if e.get("part") else e.get("step")
     return _FAILED.sub("", e.get("detail") or "")
 
 
@@ -30,12 +31,12 @@ def of(events):
     found, told, results = [], set(), {}
     for e in events:
         if e.get("event") == "flake":
-            key = e.get("command") if e.get("step") == "checks" else e.get("step")
-            found.append({"step": e.get("step"), "command": e.get("command") or key, "patch_id": e.get("patch_id")})
+            key = e.get("command") if e.get("step") == "checks" else command_of(e)
+            found.append({"step": e.get("step"), "command": key or e.get("command"), "patch_id": e.get("patch_id")})
             told.add((e.get("patch_id"), e.get("step"), key))
         elif e.get("event") == "step" and family(e.get("step")) in STEPS and e.get("patch_id") and e.get("status") == "ran" \
                 and e.get("counted", True):
-            results.setdefault((e["patch_id"], e["step"], _key(e)), set()).add(e.get("result"))
+            results.setdefault((e["patch_id"], e["step"], command_of(e)), set()).add(e.get("result"))
     for (patch_id, step, key), seen in results.items():
         if {"pass", "fail"} <= seen and (patch_id, step, key) not in told:
             found.append({"step": step, "command": key, "patch_id": patch_id})
@@ -47,11 +48,11 @@ def runs(events):
     counts = {}
     for e in events:
         if e.get("event") == "step" and family(e.get("step")) in STEPS and e.get("patch_id") and e.get("status") == "ran":
-            counts[_key(e)] = counts.get(_key(e), 0) + 1
+            counts[command_of(e)] = counts.get(command_of(e), 0) + 1
     return counts
 
 
 def name(flake):
     """The command as a later reader matches it: a check's line, or the step's name (`verify`, or a project's
-    `verify:NAME`)."""
-    return flake["command"] if flake["step"] == "checks" else flake["step"]
+    `verify:NAME`, with the part where it has parts: `verify:api (lint)`)."""
+    return flake["command"]

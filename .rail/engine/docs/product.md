@@ -54,7 +54,8 @@ one surface.
 
 1. `start`, then `ready` every half second until it exits 0 or `ready_secs` pass, then `seed`. This is the
    step `product`.
-2. For each surface the change reaches, its `check`. Each is a step of its own, `product:NAME`.
+2. For each surface the change reaches, its `check`. Each is a step of its own, `product:NAME`, and each
+   runs whether another surface's check failed or not.
 3. `stop`, always, whatever failed. Afterwards the engine ends every process `start` left running.
 
 A failed driving check counts like a failed `Check:` line: it moves the retry budget and the cap as any step

@@ -109,6 +109,10 @@ class Project:
         self.remote = REMOTE if REMOTE in gitx.out(["remote"], self.root).split() else None
         self.online = False
         self.session = os.environ.get("CLAUDE_CODE_SESSION_ID") or None
+        if os.environ.get("RAIL_WORKER") and "RAIL_RUNNER_SESSION" in os.environ:
+            # A command the worker of `rail work` runs acts for the session that ran rail work: the claim is that
+            # session's, and the worker's CLI is a session of its own, to which the ticket would be another's.
+            self.session = os.environ["RAIL_RUNNER_SESSION"] or None
         self.ids_dir = os.path.join(common, "rail", "ids")
         self.orphans = []
         self._tools_missing = None
@@ -410,6 +414,12 @@ class Project:
         existing = gitx.read_blobs([f"{old}:{path}"], self.root)[f"{old}:{path}"] or ""
         text = existing + "".join(json.dumps(e, separators=(",", ":")) + "\n" for e in events)
         writes = {path: text, **(files or {})}
+        if self.remote and old and "[skip ci]" not in message:
+            # The check on a pull request passes only on a patch that has shipped (rail ci). A commit before that
+            # (a claim, a failed ship, a worker's record, an answer) would start a run that can only fail.
+            patch = self.patch_id(old)
+            if not any(e.get("event") == "shipped" and e.get("patch_id") == patch for e in [*t.events, *events]):
+                message += " [skip ci]"
         new = gitx.commit_files(self.root, old, writes, f"{t.id}: {message}")
         if not gitx.update_ref(self.root, ref, new, old):
             raise RailError(f"branch {t.branch} moved while the journal was written; run the command again")

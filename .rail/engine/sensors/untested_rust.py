@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The Rust sensor `rust-untested` (rail docs sensors): the lines a change adds to a package's Rust files that the
 package's tests did not run. One line each, `path:line: no test ran this line`, with the path from the package's
-folder, which is where it runs; exit 0 for none, 1 for some, 2 when the tests or the coverage tools failed.
+folder, which is where it runs; exit 0 for none, 1 for some, 3 when the tests failed with coverage on, 2 when the
+build or the coverage tools failed.
 
 rustc counts what runs itself (`-C instrument-coverage`), and the llvm-tools component of rustup reads what it
 counted: llvm-profdata merges the counts the test processes wrote, llvm-cov turns them into an lcov report. The
@@ -26,7 +27,9 @@ make one folder for several checkouts safe:
   build replaces. So the build, the tests and the reading of the counts all happen under one file lock, and a
   second run of the sensor for the same repository waits for the first.
 
-The tests are those `verify` runs for a package, `cargo test --locked -p NAME`, and must pass. Doc tests run and
+The tests are those `verify` runs for a package, `cargo test --locked -p NAME`, and must pass. Where the project's
+[[projects]] entry replaces verify, they are the command its `tests` names (RAIL_TESTS), run with the same
+environment: every test target of the package is still built, and only the ones that command runs count. Doc tests run and
 count for nothing: rustdoc builds each one apart and keeps no binary on stable Rust, so llvm-cov cannot read what
 they ran, and a line only a doc test runs is reported. A crate's binary that its integration tests run
 (CARGO_BIN_EXE_*) is instrumented too and counts.
@@ -55,6 +58,7 @@ import subprocess
 import sys
 import tempfile
 
+sys.dont_write_bytecode = True  # no __pycache__ beside Rail's scripts: they are files of the project's repository
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import untested  # noqa: E402
 
@@ -307,6 +311,9 @@ def main():
     if package is None:
         return failed("no Cargo package in this folder")
     root = meta["workspace_root"]
+    if untested.serving() and os.path.realpath(root) == here and \
+            meta.get("workspace_default_members", meta["workspace_members"]) != [package["id"]]:
+        return None  # `cargo test` at a workspace's root tests more packages than this one: verify runs that
     target = shared(root, os.path.join(meta["target_directory"], "rail-untested"))
     os.makedirs(target, exist_ok=True)
     with alone(target):
@@ -338,6 +345,7 @@ def measured(files, package, root, target, here, tools):
         spec = ["--locked", "-p", f"{package['name']}@{package['version']}"]
         built = run(["cargo", "test", "--no-run", "--message-format=json-render-diagnostics", *spec], env=env)
         if built.returncode != 0:
+            untested.ran(built.returncode, built.stdout + built.stderr)
             return failed(f"the tests did not build with coverage on:\n{built.stderr[-4000:]}")
         objects, compiled = [], set()
         for line in built.stdout.splitlines():
@@ -352,10 +360,18 @@ def measured(files, package, root, target, here, tools):
                 objects.append(record["executable"])
         if not objects:
             return failed("cargo built no test of this package")
-        tested = run(["cargo", "test", *spec], env=env)
-        if tested.returncode != 0:
-            return failed(f"the tests failed with coverage on, so nothing was measured:\n"
-                          f"{(tested.stdout + tested.stderr)[-4000:]}")
+        command = untested.own_tests()
+        if command:
+            # The project's own test command, in the same environment: cargo then builds and runs the instrumented
+            # tests it names, and the test binaries it leaves out write no counts.
+            code, printed = untested.shell(command, env)
+        else:
+            command = "cargo test " + " ".join(spec)
+            tested = run(["cargo", "test", *spec], env=env)
+            code, printed = tested.returncode, tested.stdout + tested.stderr
+        untested.ran(code, printed)
+        if code != 0:
+            return untested.tests_failed(command, printed)
         raw = [os.path.join(counts, n) for n in os.listdir(counts) if n.endswith(".profraw")]
         if not raw:
             return failed("the tests ran and wrote no coverage counts")
@@ -396,4 +412,4 @@ def measured(files, package, root, target, here, tools):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(untested.serve("rust-untested", main))

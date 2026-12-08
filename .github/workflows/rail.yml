@@ -5,6 +5,10 @@ on:
   pull_request:
 permissions:
   contents: read
+# A newer commit on the branch ends the run of an older one: only the head's check counts.
+concurrency:
+  group: rail-${{ github.head_ref }}
+  cancel-in-progress: true
 jobs:
   rail:
     runs-on: ubuntu-latest

@@ -363,7 +363,8 @@ WRITE_REDIRECTS = {">", ">>", ">|", "&>", "&>>"}
 
 
 def _secret(word):
-    name = os.path.basename(word.rstrip("/"))
+    # A name inside a list or a sentence comes with the punctuation after it: `.env.example,` is .env.example.
+    name = os.path.basename(word.rstrip("/")).rstrip(",;:)]}")
     return bool(re.fullmatch(r"\.env(\..+)?", name)) and name not in SAFE_ENV
 
 

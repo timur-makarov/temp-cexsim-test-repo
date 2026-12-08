@@ -150,6 +150,8 @@ fix = "Remove it, or call it from the code this ticket changes."
 [[sensors]]
 id = "python-untested"
 command = 'python3 "$RAIL_ENGINE/sensors/untested_python.py"'
+runs_tests = true   # it runs the project's tests itself: left out of a ship whose tests failed, and with --tests
+                    # its run is the `tests` part of the project's verify too (rail docs sensors)
 tools = ["uv"]
 tests = false
 fix = "Write a test that runs the line. Delete a line nothing can reach; where it has to stay (a guard the compiler or the linter asks for), keep it and say in a SENSOR comment why nothing reaches it."

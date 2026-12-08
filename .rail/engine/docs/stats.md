@@ -10,7 +10,10 @@ rail stats --since 2026-01-01   tickets merged on or after that day (UTC)
 rail stats --json               the same numbers, under "stats"
 ```
 
-A ticket counts once its squash commit is on the base branch. It counts under the tier it merged with, so
+A ticket counts once its squash commit is on the base branch. The engine's own merge names the ticket in the
+commit (`Ticket: NN`). A person's merge with GitHub's button does too when the repository's squash message is
+the pull request's description, which `rail doctor` asks for; where it is not, the ticket still counts, and its
+merge is the last commit of the base branch that changed its journal. It counts under the tier it merged with, so
 a ticket that became PERSON at ship is a PERSON ticket. A revert takes a ticket's journal off the base branch
 with its code, so for a reverted ticket the journal is read from its squash commit.
 
@@ -87,7 +90,7 @@ PERSON tickets where the person changed nothing, by why they were PERSON: access
 | `the reviewer read it` | Tickets with at least one `review` run |
 | `merged with no review` | The rest: every changed file was in `[review] skip_paths`, or no product file changed. The sweep reads these afterwards |
 | `no person acted` | AUTO tickets with no approval by a person, no continued wait, and no finding a person decided |
-| `shipped on the first try` | Tickets where no ship step failed before the first ship. A red base doesn't count against a ticket |
+| `shipped on the first try` | Tickets where no ship step failed before the first ship, a step that could not run included: that ship did not ship either. A ship that failed for a red base alone doesn't count against a ticket |
 | `reverted afterwards` | Tickets whose squash commit a later commit on the base branch reverts: one whose message says `This reverts commit <sha>.` (what `git revert` writes), `Reverts owner/repo#N` (what GitHub's Revert button writes), where N is the ticket's pull request, or the trailer `Reverts: <sha>` (what a revert ticket's squash carries, `rail docs tickets`) |
 | `median claim to merge` | From the first claim to the squash commit |
 | `Every check already green on the base` | Of the tickets with a `base_checks` event, those where every `Check:` line passed on the base before any work (`rail docs loop`) |
@@ -98,7 +101,7 @@ PERSON tickets where the person changed nothing, by why they were PERSON: access
 | `Dropped` | Dropped tickets (those requested on or after `--since`), by who dropped them: the engine at the retry cap (`rail docs retries`), an agent, or a person; and for the engine's drops the step that kept failing. Then the PERSON tickets a person closed without a merge, by kind: each was built before the person saw it, so a kind that keeps appearing here is one to name in `approve_contract` (`rail docs kinds`). Read from the drop marks, which outlive the tickets' branches and keep what each ticket's runs reported they cost. In JSON, `drops`: `total`, `by`, `stuck_steps`, `cost_usd`, `person_refused`. Shown when there is one |
 | `Stuck tickets that got a diagnosis` | The tickets (those requested on or after `--since`) that got a diagnosis at their retry cap (`rail docs retries`), by its answer, and how many merged afterwards: themselves, or, for a ticket that was split, every ticket that replaced it. Read from the journals and, for a dropped ticket, from its drop mark. In JSON, `stuck`: `diagnosed`, `answers`, `merged_after`. Shown when there is one |
 | `Became PERSON at ship or review` | `tier_raised` events, by reason: `kinds`, `person_paths`, `migration_paths`, `reviewer` (`size` from an older engine). Such a ticket counts under PERSON |
-| `STEPS THAT FAILED` | For each step that failed at least once: its runs, the failed ones, and the ones the shell couldn't start |
+| `STEPS THAT FAILED` | For each step that failed at least once: its runs, the failed ones, and the ones the shell couldn't start. Each part of a project's verify is a row of its own, named after the step and the part: `verify:api (tests)` |
 | `Consult ran` | `consulted` events |
 | `GitHub REST calls` | The sum of `gh_calls` on the merged tickets' events (`rail docs journal`), and that sum divided by the merged tickets. Calls made between tickets, such as a `rail next` with nothing to do, are on the next event written in the same clone, so they are in the sum; the calls on a dropped ticket's journal went with its branch and are not. Read it against the token's limit, which `rail doctor` shows: when calls for each merged ticket times merged tickets an hour passes half of it, the work needs an identity with a limit of its own. In JSON, `github`: `calls`, `calls_per_ticket`. Shown once an event carries a count |
 | `DRIVING CHECKS` | For each surface whose driving check a ship ran on a merged ticket (`product:NAME` step events, `rail docs product`): the tickets, the runs, the runs that failed, and failed divided by runs. The product step runs last, so each failure came after `verify`, every `Check:` line and the sensors had passed on the same patch: it is one nothing else caught. A surface whose check caught nothing in 50 tickets, and whose tickets show no revert and no `caused_by` either, is one whose check is looked at again. In JSON, `driving`, by surface: `tickets`, `runs`, `failed`, `share`. Shown when a check ran |

@@ -41,7 +41,10 @@ priority = ""                      # "first": rail next takes it before the othe
   first match: use `grep` without `-q`. Write checks that fail before the work: at the first
   claim, `next` runs each one once on the base branch and records whether it was already green there
   (`rail docs loop`). That is only recorded, and never stops the ticket.
-- **ASSUMED rows** are verified after the claim: change `ASSUMED:` to `VERIFIED:` and say how. A row
+- **ASSUMED rows** are verified after the claim: change `ASSUMED:` to `VERIFIED:` and say how. A row is a
+  list item that starts with `ASSUMED:` or `VERIFIED:`, in capitals and with the colon. Ticket lint fails a line
+  under `## Assumptions` that starts with either word in another form, such as `- ASSUMED (decided for the
+  person) ...`: only `ASSUMED:` rows are listed in the brief, so such a row would be verified by nobody. A row
   nobody can check in the code or the docs is a choice: the worker decides it and writes `VERIFIED: decided,
   not checked:`, the reason, and what it costs if wrong. An open row blocks ship. At ship each such row raises
   the triage question `decided`: a run that did not write the row says whether it is a choice, can be checked,

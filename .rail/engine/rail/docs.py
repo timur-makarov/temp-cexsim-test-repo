@@ -74,8 +74,8 @@ READERS = {
                        " writer (STUCK_CONTRACT, STUCK_SPLIT) name; the diagnosis itself runs on its model. A"
                        " contract is accepted with nobody looking, so it gets a stronger model. Empty: the ladder's",
     "worker.command": "work: the worker, run in the answer's cwd with the brief on stdin and RAIL_TICKET, RAIL_MODEL,"
-                      " RAIL_EFFORT, RAIL_SESSION (a session to resume, or empty), ANTHROPIC_MODEL and RAIL_WORKER=1"
-                      " set. The engine reads total_cost_usd, session_id, num_turns and subtype from its last JSON"
+                      " RAIL_EFFORT, RAIL_SESSION (a session to resume, or empty), ANTHROPIC_MODEL, RAIL_WORKER=1 and"
+                      " RAIL_RUNNER_SESSION (the session that holds the claim) set. The engine reads total_cost_usd, session_id, num_turns and subtype from its last JSON"
                       " result line, when there is one. Not every CLI version honours --max-turns: worker.timeout_minutes is"
                       " the bound every run has. Empty: rail work runs nothing (rail docs loop)",
     "worker.timeout_minutes": "work: the wall clock of the worker runs of one rail work, after which the engine ends the run and records"

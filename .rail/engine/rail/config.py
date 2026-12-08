@@ -71,7 +71,7 @@ DEFAULTS = {
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 RULE_KEYS = {"id": str, "files": str, "forbid": list, "only_in": str, "allow": list, "fix": str, "why": str,
              "flag": bool}
-PROJECT_KEYS = {"name": str, "paths": list, "setup": str, "verify": str, "fix": str, "uses": list}
+PROJECT_KEYS = {"name": str, "paths": list, "setup": str, "verify": str, "tests": str, "fix": str, "uses": list}
 SENSOR_KEYS = {"id": str, "paths": list, "command": str, "ok_exit": list, "violations_exit": list, "fix": str,
                "tests": bool, "tools": list, "compare": str}
 COMPARE = ("base", "tool")  # a sensor whose findings count wherever their line is (rail docs sensors)
@@ -177,6 +177,11 @@ def load(root):
                 raise RailError(f"config: projects[{n}].{key} must be a list of strings")
         if not entry["name"].strip() or entry["name"] in [e["name"] for e in config["projects"][:n]]:
             raise RailError(f"config: projects[{n}] needs a name no other entry has; got '{entry['name']}'")
+        # `tests` is the test command of an entry's own verify, which the untested-line sensor runs (rail docs
+        # sensors). A project that keeps its profile's verify has the profile's test command.
+        if "tests" in entry and not (entry["tests"].strip() and entry.get("verify", "").strip()):
+            raise RailError(f"config: projects[{n}].tests names the command that runs the tests of the entry's own"
+                            f" verify: it needs a command, and a verify beside it")
     for n, sensor in enumerate(config["sensors"]):
         if not sensor.get("command", "").strip():
             raise RailError(f"config: sensors[{n}] needs a command")

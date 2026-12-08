@@ -18,7 +18,7 @@ from .table import render as render_brief
 from .ticket import TIERS, Ticket, branch_name, highest, lint, rank, with_field, with_id, with_tier
 from .forge import ENGINE_MARK, TRUSTED, ForgeError, RateLimited
 from .hidden import strip_hidden
-from .util import OUTSIDE, RailError, age, cloud, could_not_run, machine, match_any, parse_iso, session_url, shell
+from .util import OUTSIDE, RailError, age, cloud, could_not_run, failures_said, machine, match_any, parse_iso, session_url, shell
 
 VERBS = ("init", "add", "adopt", "accept", "amend", "answer", "next", "advance", "status", "context", "drop", "doctor", "ci",
          "consult", "docs", "intake", "sweep", "source", "provision", "save", "sensors", "stats", "work")
@@ -1632,7 +1632,10 @@ def cmd_next(project, args):
             command = f"gh run watch {run_id} --interval 30 --exit-status; rail next"
             return answer(ci[0].id, ci[0].state, "agent", {"kind": "script", "brief": command, "command": command},
                           "CI_WAIT", took_in, **extra)
-        fresh_push = [f for f in ci if f.forge and f.quiet_minutes < CI_START_MINUTES]
+    # A push GitHub does not show on the pull request yet is looked at again in a moment, like a run not yet started.
+    unseen = [f for f in facts.values() if f.push_unseen and not f.held and first_match(f)[0] == "CI_WAIT"]
+    if ci or unseen:
+        fresh_push = [f for f in ci + unseen if f.forge and f.quiet_minutes < CI_START_MINUTES]
         if fresh_push:
             # Pushed a moment ago and GitHub shows no run yet. Answering "only a person can act" here ends the runner
             # with its own ticket about to go green and nobody left to merge or label it.
@@ -1752,6 +1755,19 @@ def commit_work(project, f, run, message=None):
     gitx.git(["add", "-A", "--", ".", ":(exclude).rail/journal"], t.worktree)
     gitx.git(["commit", "--quiet", "-m", message or f"{t.id}: {f.ticket.title}"], t.worktree)
     return True
+
+
+def rows_just_verified(project, f):
+    """How many ASSUMED rows the ticket's branch closed, when that is all it has done so far: the rows were open on
+    the branch and none is now, the branch changes no file of the product, the next answer is the build brief, and
+    `advance` has not answered it in a ship's place before (a `verified` event). 0 otherwise."""
+    if f.open_assumptions or first_match(f)[0] != "IMPLEMENT" or project.changed_files(f.t.ref) \
+            or any(e.get("event") == "verified" for e in f.t.events):
+        return 0
+    path = ticket_path(f.id)
+    commits = gitx.out(["log", "--format=%H", f.t.ref, "--", path], project.root).split()
+    texts = gitx.read_blobs([f"{sha}:{path}" for sha in commits], project.root)
+    return max((len(Ticket(text).open_assumptions()) for text in texts.values() if text), default=0)
 
 
 def commit(project, f, run, message):
@@ -1876,6 +1892,18 @@ def cmd_advance(project, args):
             if commit_work(project, f, run):
                 tickets, facts = load(project)
                 f = facts[nn]
+                rows = rows_just_verified(project, f)
+                if rows:
+                    # The work before the build is done and the build has not begun: a ship now would run the
+                    # ticket's `Check:` lines on no change, fail them and count an attempt that nobody made. The
+                    # answer is the build brief. The event makes it once per ticket: a run that gets the build
+                    # brief and builds nothing is an attempt, as on any ticket.
+                    # Not tested with a model run: the step's detail, and that a runner goes on from this answer.
+                    run.events.append(event(nn, "verified", rows=rows))
+                    commit(project, f, run, "assumptions verified")
+                    receipts.append({"step": "assumptions", "status": "ran", "result": "pass",
+                                     "detail": f"{rows} verified; nothing is built yet, so no ship ran"})
+                    break
                 steps.ship(project, f, run)
             steps.stamp(run)  # a change outside scope fails this ship before its checks run
         elif code == "TRIAGE" and mine:
@@ -1912,15 +1940,20 @@ def cmd_advance(project, args):
         if stage == "ship" and run.failure:
             # The answer below shows the failure's output, and the journal keeps only its detail: the next brief for
             # the same failure (rail next, rail work) reads the output here.
-            failed = [e for e in run.events if e.get("event") == "step" and e.get("result") == "fail"]
-            project.cache_write("failure", nn, json.dumps({"patch_id": failed[-1].get("patch_id") if failed else None,
-                                                           "signatures": [e.get("signature") for e in failed],
-                                                           "output": run.failure[1]}))
+            failed = [x for x in run.failures if x.get("event")]
+            project.cache_write("failure", nn, json.dumps({
+                "patch_id": failed[-1]["event"].get("patch_id") if failed else None,
+                "outputs": {x["event"].get("signature") or "": x["output"] for x in failed},
+                "output": run.failure[1] if len(run.failures) == 1 else failures_said(run.failures)}))
         commit(project, f, run, stage if run.ok else f"{stage} failed")
         receipts += run.steps
         if no_verdict:
             continue  # a review run that timed out or gave invalid output is started once more; two in a row wait for a person
         if run.failure:
+            if stage == "triage" and run.failures[-1]["status"] == "ran":
+                tickets, facts = load(project)
+                if first_match(facts[nn])[0] == "TRIAGE":
+                    continue  # every open question about the patch is answered before the change goes back
             advice = after_failure(project, nn, run)
             receipts += [s for s in run.steps if s["step"] == "consult"]
             tickets, facts = load(project)
@@ -2033,12 +2066,19 @@ def cmd_sensors(project, args):
                      | set(sensors.untracked(project, t.worktree)))
     project.use_trees(t.ref)  # a project the change adds has its profile's sensor, as in its ship
     steps.install_tools(project, t.ref, steps.Run(project, t))
-    found = sensors.check(project, t.id, None, t.worktree, changed, loose=True)
+    # A sensor is to change nothing in the worktree: a tracked file one rewrites is put back. A file one leaves
+    # behind stays here, where the worktree holds work that is not committed yet; the ship removes it.
+    watch = steps.Watch(t.worktree, remove=False)
+    try:
+        found = sensors.check(project, t.id, None, t.worktree, changed, loose=True, watch=watch)
+    finally:
+        watch.put_back()
     if found is None:
         return answer(t.id, owner="agent", code="SENSORS", cwd=t.worktree, steps_=[{"step": "sensors", "status": "not_run"}],
                       action={"kind": "rest", "brief": "No sensor runs on the files this change touches so far."})
+    detail = "; ".join(filter(None, [found.get("detail"), found.get("changed_said")]))
     receipt = {"step": "sensors", "status": found.get("status") or "ran", "result": "pass" if found["passed"] else "fail",
-               **({"detail": found["detail"]} if found.get("detail") else {})}
+               **({"detail": detail} if detail else {})}
     # Not tested with a model run: the briefs of this command. No worker in a model run has run it.
     if found["passed"]:
         brief = "The sensors find nothing on the lines this change adds so far. The ship runs them again."
@@ -2270,9 +2310,11 @@ def cmd_work(project, args):
         try:
             checked = prechecked(project, nn) if rounds and worked["end"] == "done" else None
             if checked:
-                worked["checked"] = checked[0] or "pass"
-                if checked[4]:
-                    worked["checked_detail"] = checked[4]  # which sensor or check: the step's name does not say
+                failed = checked[3]
+                worked["checked"] = ", ".join(dict.fromkeys(x["step"] for x in failed)) or "pass"
+                if any(x.get("detail") for x in failed):
+                    # which sensor, part or check: the step's name does not say
+                    worked["checked_detail"] = "; ".join(x["detail"] for x in failed if x.get("detail"))
         finally:
             work.record(project, nn, worked)  # whatever the checks did, the run and its cost are recorded
         detail = ", ".join(x for x in (worked["end"], f"{worked['turns']} turns" if "turns" in worked else "",
@@ -2282,15 +2324,17 @@ def cmd_work(project, args):
                          "detail": detail})
         tickets, facts = load(project)
         mended = sum(1 for s in receipts if s["step"] == "worker") - 1
-        if not checked or not checked[0] or checked[2] or mended >= rounds or day_budget(project, tickets) \
+        if not checked or not checked[0] or mended >= rounds or day_budget(project, tickets) \
                 or first_match(facts[nn])[1] != "agent" or limit - (time.monotonic() - began) / 60 < 1:
             break  # nothing to mend, or not the worker's to mend, or the rounds, a budget or the wall clock ends it
-        first = first or checked[0]
-        mends, f = checked[0], facts[nn]
-        result = dict(result, action=dict(result["action"], brief=work.mend_brief(nn, checked[0], checked[1], checked[3])))
+        mends, f = ", ".join(dict.fromkeys(x["step"] for x in checked[0])), facts[nn]
+        first = first or mends
+        result = dict(result, action=dict(result["action"], brief=work.mend_brief(nn, checked[0], checked[2])))
     if checked:
-        step, _, why, _, _ = checked
-        said = [f"{step} fails" if step else "", f"not the worker's to mend: {why}" if why else "",
+        names = list(dict.fromkeys(x["step"] for x in checked[3]))
+        step, why = ", ".join(names), checked[1]
+        said = [f"{step} {'fails' if len(names) == 1 else 'fail'}" if step else "",
+                f"not the worker's to mend: {why}" if why else "",
                 f"after {mended} more {'run' if mended == 1 else 'runs'} of the worker" if mended else "",
                 f"{first} failed first" if first and not step else ""]
         receipts.append({"step": "precheck", "status": "ran", "result": "fail" if step else "pass",
@@ -2303,9 +2347,9 @@ def cmd_work(project, args):
 
 def prechecked(project, nn):
     """After a worker's run, when `rail advance` would ship the ticket now: commit the work as advance does and run
-    the ship's checks on it (steps.precheck). Returns (the step that failed or None, its output, why the failure is
-    not the worker's to mend or None, the files the fix step changed, the failed step's detail), or None when advance
-    would not ship."""
+    the ship's checks on it (steps.precheck). Returns what steps.precheck does: (the failures that are the worker's
+    to mend, why none of the failures is or None, the files the fix step changed, every failure), or None when
+    advance would not ship."""
     tickets, facts = load(project)
     f = facts[nn]
     code, owner, _ = first_match(f)
@@ -2317,7 +2361,7 @@ def prechecked(project, nn):
         run = steps.Run(project, f.t)
         # [skip ci]: this commit may be pushed by a save before the ship, and the check that counts is the ship's.
         if not commit_work(project, f, run, f"{nn}: save work in progress [skip ci]"):
-            return run.failure[0], run.failure[1], None, [], ""
+            return run.failures, None, [], run.failures
         tickets, facts = load(project)
         return steps.precheck(project, facts[nn])
     finally:
@@ -2656,6 +2700,14 @@ def ci_lookup(project, run, head, patch_id, revert=False):
     return not run.new_dependencies or newdeps.step(project, run, patch_id, run.new_dependencies)
 
 
+def ci_failed(project, run):
+    """What `rail ci` says of a run that failed: every failure with its output, each under its own step."""
+    if len(run.failures) == 1:
+        return f"Failed at '{run.failure[0]}':\n{run.failure[1]}{tools.ci_note(project)}"
+    return (f"{len(run.failures)} checks failed. Each is below, under the step that failed.\n\n"
+            f"{failures_said(run.failures)}{tools.ci_note(project)}")
+
+
 def cmd_ci(project, args):
     """The `rail` check: the ship checks again, on the PR head. It writes nothing."""
     from .state import raised_tier
@@ -2681,10 +2733,10 @@ def cmd_ci(project, args):
         # A PR with no ticket: the rail init PR, Dependabot, a person's own PR.
         tier, _ = raised_tier(project, changed)
         if ci_lookup(project, run, head, project.patch_id(head)) and ci_setup(project, "", head, changed, run):
-            steps.verify(project, "", head, project.root, changed, run)
+            steps.verify(project, "", head, project.root, changed, run, serve=False)
         brief = f"No ticket on branch {branch}. Its paths would make it {tier}."
         if not run.ok:  # the run's log is all a person has of this failure: no ticket's journal records it
-            brief += f"\nFailed at '{run.failure[0]}':\n{run.failure[1]}{tools.ci_note(project)}"
+            brief += f"\n{ci_failed(project, run)}"
         return answer(code="CI_NO_TICKET", action={"kind": "rest", "brief": brief}, steps_=run.steps, tier=tier)
 
     from .project import parse_events
@@ -2724,7 +2776,7 @@ def cmd_ci(project, args):
         run.record("review", complete, patch_id, None if complete else "no complete review for this patch",
                    output="A review bound to this patch, with every finding answered, is missing.")
     code = "CI_PASS" if run.ok else "CI_FAIL"
-    brief = "Every check passed." if run.ok else f"Failed at '{run.failure[0]}':\n{run.failure[1]}{tools.ci_note(project)}"
+    brief = "Every check passed." if run.ok else ci_failed(project, run)
     return answer(nn, code=code, action={"kind": "rest", "brief": brief}, steps_=run.steps, tier=tier)
 
 
@@ -2913,7 +2965,12 @@ def main(argv=None):
         result, code = github_limit(e), 0
     finally:
         _keep_calls()
-    print(json.dumps(result, indent=2) if as_json else render(result))
+    try:
+        print(json.dumps(result, indent=2) if as_json else render(result), flush=True)
+    except BrokenPipeError:
+        # The reader closed the pipe (`rail docs NAME | head`): what it wanted, it has. Python would complain once
+        # more when it closes its output, so the output goes nowhere from here.
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
     return code
 
 

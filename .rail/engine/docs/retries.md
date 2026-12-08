@@ -8,13 +8,24 @@ run. The engine lower-cases the output and replaces numbers, hex strings, absolu
 names with placeholders, then collapses whitespace, so a new line number, commit or temp path doesn't make
 the same failure look new.
 
-`[retry] budget` (2 by default) counts the failures in a row at one step with the same signature. When a
-step fails the same way twice, the consult pack advises once, and you get one more attempt. If that fails
-too, whatever its output, the ticket is stuck. When there is no pack, it is stuck at the budget. A failure whose signature differs from the last failure at that step is progress: the count of
-same failures starts again at 1.
+**An attempt is one ship, however many of its steps failed.** A ship runs every step that does not depend on
+one that failed (`rail docs loop`), so one ship can fail at several steps. It is still one attempt. The engine
+counts it at the first step that failed, and the briefs name that step. Two ships failed the same way when they
+hold the same failures, all of them: the engine compares the signatures of every failed step of the one ship
+with those of the other. A ship that fails the same test and one `Check:` line fewer than the ship before it
+has lost a failure, which is progress, and a ship with a new failure beside the old ones failed another way
+too. The triage runs on one patch are one attempt in the same way, however many of their answers stop the
+change (`rail docs triage`). A failed step outside a ship, such as a setup at a claim or a review run, is an
+attempt of its own.
 
-`[retry] cap` (5 by default) bounds the rest: after that many failed attempts at one step, whatever their
-signatures, the ticket is stuck. This is what stops an agent that keeps producing new errors.
+`[retry] budget` (2 by default) counts the attempts in a row that failed the same way. When a
+ship fails the same way twice, the consult pack advises once, and you get one more attempt. If that fails
+too, whatever its output, the ticket is stuck. When there is no pack, it is stuck at the budget. An attempt
+that failed another way than the one before it is progress: the count of same failures starts again at 1. It
+also starts again when a ship first fails at another step than the ship before it.
+
+`[retry] cap` (5 by default) bounds the rest: after that many failed attempts counted at one step, whatever
+their signatures, the ticket is stuck. This is what stops an agent that keeps producing new errors.
 An agent could also make a failure look new by changing the text it prints; the cap bounds that too.
 
 **A stuck ticket gets one diagnosis.** Before anything else happens to it, a run that did not write the change
@@ -67,7 +78,8 @@ second run passes, the step still fails and counts like any failure: a race the 
 like an old flake, so a pass on the second try proves nothing about the change. The engine writes a `flake`
 event, and the failure's brief says to find why the command is not deterministic and to add no retry, sleep or
 skip. A command that fails on a patch where another ship passed it, or the other way round, is a flake too.
-A command that could not run is not run again, and `rail ci` runs nothing twice. The reviewer's brief
+A command that could not run is not run again, and `rail ci` runs nothing twice. Nor is a project's tests
+part run a third time where the untested-line sensor's run of the tests came first (`rail docs sensors`). The reviewer's brief
 names each flake on the patch it reviews; the sweep opens a ticket for a command that was flaky in two or more
 merged tickets (`rail docs sweep`); `rail stats` has a FLAKES table.
 
@@ -91,14 +103,14 @@ bill. Consult records no cost, and neither does a session a person drives.
 another clone's push), nothing is removed or closed: the ticket rests as `DROP_PENDING` until a later
 `rail next` writes the mark and finishes the drop. `rail drop` works the same way.
 
-Both count since the step last passed or since a person last continued the ticket. A review run counts when
+Both count since the step last passed or since a person last continued the ticket. A step has passed when a
+ship ran it and no part of it failed: a `Check:` line that passes beside one that fails is no pass of `checks`. A review run counts when
 it leaves a blocking finding open, and all such runs at a review step count as the same failure, so the
 budget there is a plain count of failed runs. A review run that timed out, or whose output is invalid (not
 JSON, not `review/v1`, a finding on a file or line that doesn't exist, or a non-zero exit), is the reviewer's
 fault, not the change's: it doesn't count and doesn't move the worker ladder. It is started once more, and
 two such runs in a row wait for a person. A command that
-times out at ship, such as `verify` or a check, counts like any other failure. A failed step event with no
-`signature`, written by an older engine, counts as the same failure as its neighbour.
+times out at ship, such as `verify` or a check, counts like any other failure.
 
 ## One line of work per ticket
 
@@ -144,8 +156,13 @@ attempt, the worker ladder doesn't move, and consult is not asked:
   be the tool's alone: the event keeps `tools_down`, and the brief says to run the ship once more. The
   base branch is not tried either, since it would fail the same way. A probe runs only then, so a tool that
   is up costs nothing.
+- **A red base.** A `verify` command that fails at ship is run once more on the base branch. When it fails
+  there too, the base is red: two tickets that each pass can break it together. The failure is no attempt,
+  `rail next` opens one ticket that fixes the base, and this ticket waits for it (`RED_BASE`). A `Check:` line
+  or a sensor that failed in the same ship is no attempt either, since on a red base it may fail for the
+  base's reason alone. A failure of any other step in that ship is the change's own, and the ship counts.
 
-The same such failure at one step twice in a row waits for a person (`TOOL_DOWN`), on an AUTO ticket too: the
+The same failure of one of the first three kinds at one step twice in a row waits for a person (`TOOL_DOWN`), on an AUTO ticket too: the
 brief names the program or the tool, and `rail accept NN` or `rail:go` continues the ticket and starts the
 count again. "The same" is the same output for a command that couldn't start and the same tools for a probe;
 `[retry] cap` such failures in a row at one step wait too, whatever they were. A failure that counts, or a

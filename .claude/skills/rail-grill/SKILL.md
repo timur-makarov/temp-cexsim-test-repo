@@ -106,8 +106,10 @@ person has confirmed the draft.
 - `Channel` is required: one lowercase word, such as `session`, `slack`, `telegram`, `dots`, `app`.
 - `Agent` is the model that grilled. `Person` is the GitHub login of the person who answered, only when
   they gave it; never a messenger handle, which would stay in git for good.
+<!-- Not tested with a model run: the last sentence of the item below. -->
 - `Started` is when the request came, `Confirmed` when the person confirmed the draft, both in UTC.
-  With nobody to confirm, `Confirmed:` stays empty.
+  With nobody to confirm, `Confirmed:` stays empty. Read the clock for each (`date -u +%FT%TZ`): ticket lint
+  fails a time that is later than now.
 - `Topic` is one of `scope`, `done`, `behaviour`, `tier`, `out-of-scope`, `other`. Write a `|` inside a
   cell as `\|`.
 - A ticket with no questions keeps the lines and an empty table: you read the code and asked nothing.

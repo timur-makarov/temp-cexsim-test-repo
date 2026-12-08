@@ -84,8 +84,8 @@ them on. So Rail's repository holds none, and neither does a project's:
 ## Added lines no test ran
 
 A change can pass every test and still add code that no test runs. The four `-untested` sensors run the
-project's tests once more with the language's coverage tool on, and report each line of code that was not
-run: `path:line: no test ran this line`, or `path:1: no test loads this file` for a file no test takes in.
+project's tests with the language's coverage tool on, and report each line of code that was not run. That run
+is also the run of the tests `verify` asks for (One run of the tests, below). A finding reads `path:line: no test ran this line`, or `path:1: no test loads this file` for a file no test takes in.
 The engine keeps the findings on lines the change adds, as for any sensor, so old code that has no test fails
 nothing.
 
@@ -97,8 +97,47 @@ nothing.
 - **A line no test can reach** is deleted. Where the code cannot do without it (a guard the compiler or the
   linter asks for), it stays with a `SENSOR(NN): why` comment on it, as for any sensor, and a triage run judges
   the reason against the ticket (`rail docs triage`).
-- **Tests that fail with coverage on** are "could not run", not a pass: `verify` passed the same tests
-  without it, so the cause is the measuring, and the sensor prints the tests' output.
+- **After tests that failed, the sensor is left out of that ship.** It measures which lines the tests ran,
+  and tests that fail measure nothing; `verify` has put their failure in the brief already. The `sensors` step
+  then says `left out, since the tests failed: python-untested`, and the sensor runs at the next ship whose
+  tests pass. The engine knows that a project's tests failed from the `tests` part of the project's verify, or
+  from the one command a `[[projects]]` entry gives it. In its profile such a sensor says `runs_tests = true`.
+  Where only `[commands] verify` runs the tests, the engine can't tell which of its commands failed, and the
+  sensor runs.
+- **A project with a `verify` of its own names its tests.** A `[[projects]]` entry that replaces `verify`
+  (`rail docs languages`) may leave tests out that the profile's test command runs, such as end-to-end tests
+  that need a service. Which of the entry's commands runs the tests only the entry can say, with `tests`:
+
+  ```toml
+  [[projects]]
+  name = "backend"
+  verify = "cargo test --locked -p market --lib --test api && cargo deny check advisories"
+  tests = "cargo test --locked -p market --lib --test api"
+  ```
+
+  The sensor then runs that command with coverage on, in the place of the profile's (`RAIL_TESTS` in the
+  sensor's environment). With no `tests` in such an entry the sensor is left out for the project, and the
+  `sensors` step says `left out, since the [[projects]] entry of backend names no tests: rust-untested`. Seen
+  on the first product Rail ran on: the entry's verify named its test targets, the sensor ran every target with
+  `cargo test --locked -p market`, an end-to-end target failed in more than half of its runs, and about 11
+  ships stopped at a sensor that had checked nothing. How each language runs the command:
+
+  | Language | The entry's `tests` runs | Limits |
+  |---|---|---|
+  | Python | as it is. Every Python it starts loads coverage as it starts, through a `sitecustomize` of Rail's and the folder coverage was laid into on `PYTHONPATH`, with `COVERAGE_PROCESS_START` | a `sitecustomize` of the project's own is not loaded in this run |
+  | Go | as it is, with `-covermode=atomic -coverpkg=./... -coverprofile=FILE` in `GOFLAGS`, which its `go test` reads | one `go test` in the command: a second one writes the profile again, and a `-coverprofile` of the command's own takes its place |
+  | Rust | as it is, with rustc's instrumentation in the environment. Every test target of the package is still built, and only those the command runs count | a target that does not build fails the sensor though `verify` never builds it |
+  | TypeScript | a command that starts a script of `package.json` (`pnpm run test:unit`, `npm test`) is read as the `test` script is; any other command is read as a script's text is, and takes the runner's flags itself (`pnpm exec vitest run src`) | as for the `test` script: a runner the sensor does not know is read through Node's own ranges |
+
+  Each was run on Rail's sample of the language, with a test that always fails left out by the entry.
+- **Tests that fail with coverage on fail the step.** `verify` runs the same tests without coverage, so where
+  it passed, a test gives another result from one run to the next or fails only while it is measured. The
+  sensor ends with exit 3, the step fails with `rust-untested: the tests failed with coverage on`, and the
+  brief has the command, what the tests printed, and what to do: run it again and find the test, make a test
+  of the change's own give the same result every time, and open a ticket for an old one. It counts as an
+  attempt like any failed step (`rail docs retries`). Before, the step was recorded as "could not run", which
+  spends no attempt, so a test that failed now and then sent the same brief back ship after ship. The
+  wording of that brief has not been tested with a model run.
 - **A line counts as run when any part of it ran.** A condition on one line with its body is run when the
   condition was read.
 - **Off.** `sensors_off = ["*-untested"]`, first in `.rail/config.toml`, or one of them by its id.
@@ -111,9 +150,49 @@ nothing.
   3.2 and 4.1. Under Yarn's Plug'n'Play there is no `node_modules` to link into, and the project needs the
   provider itself.
 
+**One run of the tests serves `verify` and the sensor.** `verify` runs a project's tests, and the sensor has
+to run them with coverage on. At a ship, in `rail work`'s own run of the checks and in `rail ci` for a ticket,
+one run does both. Where the sensor is due for the change, the `tests` part of the project's verify starts
+with the sensor's command and `--tests`, which runs the tests once with coverage on:
+
+- **The tests pass.** The part has passed, with what the test runner printed and its count of tests. The
+  sensor keeps its report in a folder the engine makes for this one run of the checks (`RAIL_KEPT`), and in
+  the `sensors` step it prints that report and runs no test. A ship whose tests pass ran them twice before,
+  and runs them once now.
+- **Anything else.** The project's own test command runs and decides, as it does with the sensor off: the
+  brief shows that command and what it printed, and after tests that failed the sensor is left out (above).
+  At a ship a failed command was run once more already, to tell a flake (`rail docs retries`), so a ship
+  whose tests fail runs them twice, as before: with coverage on, then the project's own command. It is not
+  run a third time. A test that fails in the first of the two runs and passes in the second is not recorded
+  as a flake: the two runs were not the same command.
+
+The sensor's run stands for the project's own command only where it runs the same tests in the same way but
+for the measuring. Where it would not, `--tests` runs nothing, the project's own command runs, and the
+sensor measures in a run of its own in the `sensors` step, as before:
+
+| Language | The one run | How it differs from the project's own command | Where two runs stay, and why |
+|---|---|---|---|
+| Python | pytest under coverage.py, started as the project's command starts it: from a file for a uv or poetry project, as the `pytest` program is (nothing of the project is put on the import path), and as `python -m pytest` for a pip project | `-p no:cacheprovider`; `PYTHONHASHSEED=0` unless the machine sets one; one process (`-n 0`) where pytest-xdist is installed; `uv run --frozen` | a project whose pytest settings start a coverage of their own (`--cov` in `pyproject.toml`, `pytest.ini`, `setup.cfg`, `tox.ini`, `.pytest.ini` or `PYTEST_ADDOPTS`): the sensor switches pytest-cov off for its run, and with it a `--cov-fail-under` that the project's own run fails on |
+| Go | `go test -race -covermode=atomic -coverpkg=./... ./...`, through the script that counts the tests for `verify` | coverage counters in every package of the module, and atomic ones, which the race detector needs. On its own the sensor runs `-covermode=set` with no `-race`, as before | none |
+| Rust | `cargo test --locked -p NAME` with rustc's instrumentation, in the sensor's own target folder | the instrumented build | a package at a workspace's root where `cargo test` tests other packages of the workspace too |
+| TypeScript | the `test` script with the runner's coverage flags, or with `NODE_V8_COVERAGE` for another runner in Node | the flags, and for a vitest project with no coverage provider the one Rail lends | a script whose runner is not its last command, which the sensor cuts short (`vitest run && tsc`); a vitest, jest or bun project one of whose settings files (`vitest.config.*`, `vite.config.*`, `vitest.workspace.*`, `jest.config.*`, `package.json`, `bunfig.toml`) says `threshold`: the sensor sets every coverage threshold to nothing, and the project's own run fails below its threshold |
+
+Two runs also stay where the sensor measures nothing of the change (test files only), where a `[[projects]]`
+entry gives the project a verify command of its own (the entry's `verify` runs, and then the sensor runs the
+entry's `tests` with coverage on: above), where only `[commands] verify` runs the tests (the engine does not
+know which command is the tests), and in `rail ci` with no ticket, which runs no sensors. `rail sensors`
+before the ship runs no `verify`, so the sensor runs the tests itself there.
+
+What this changes besides the count of runs: a test that passes in the run with coverage on and would fail
+in the project's own command now passes `verify`. The differences in the table are the ones known to be able
+to cause that; a test that depends on the order of a set, or that passes only in one process, is one. A test
+that fails only with coverage on still fails nothing in `verify`: the project's own command passes, and the
+sensor's own run of the tests then fails the `sensors` step (above). In a profile, a sensor that takes
+`--tests` says `runs_tests = true`.
+
 | Sensor | Measures with | Runs | Never reports |
 |---|---|---|---|
-| `python-untested` | coverage.py 7.17.5, laid over the project's environment by `uv run --with`, with pytest; neither the environment nor `uv.lock` is changed | `python -m coverage run -m pytest -q` in the project's folder, counting a Python the tests start as a subprocess, with `PYTHONHASHSEED=0` unless the machine sets one (a test that walks a set of strings runs one branch or another by the seed) | an `if TYPE_CHECKING:` block, under whatever name `typing` is imported, a body that is `...`, a top-level `if __name__ == "__main__":` block, a tool's settings no test imports (`docs/conf.py`, `noxfile.py`, `setup.py`), a workspace member's files from the root |
+| `python-untested` | coverage.py 7.17.5, laid over the project's environment by `uv run --with`, with pytest; neither the environment nor `uv.lock` is changed | pytest under `python -m coverage run`, with `-q`, in the project's folder, started as the project's own test command starts it (above), counting a Python the tests start as a subprocess, with `PYTHONHASHSEED=0` unless the machine sets one (a test that walks a set of strings runs one branch or another by the seed) | an `if TYPE_CHECKING:` block, under whatever name `typing` is imported, a body that is `...`, a top-level `if __name__ == "__main__":` block, a tool's settings no test imports (`docs/conf.py`, `noxfile.py`, `setup.py`), a workspace member's files from the root |
 | `go-untested` | the Go toolchain's own coverage | `go test -covermode=set -coverpkg=./... ./...` in the module's folder, with no `-race`. `-coverpkg` makes a line count that only another package's test runs | a lone closing brace, an empty function, the body of `func main` in a main package, a `return ..., err` with only zero values and names before `err` that is the whole body of an `if err != nil` (it hands an error up and holds no logic; Rust writes it as `?` on the call's own line, which counts with the call; a return that wraps the error or does anything first is reported), a file the build leaves out on this machine (`_windows.go`), a nested module's files |
 | `rust-untested` | rustc's own instrumentation (`-C instrument-coverage`) on the package's crates and not on its dependencies, read with the `llvm-tools` rustup component | `cargo test --locked -p NAME` in a target folder of its own, since cargo would hand `verify` the instrumented build otherwise. The folder is one for all the worktrees of a clone, `rail/cache/rust-untested` in the git common dir | code inside `#[cfg(test)]` and `#[test]` items, a file of a test module, `build.rs`, `examples/`, `benches/`, a line that holds only closing brackets or only an attribute (rustc counts the `}` after a `return` as never run, and puts a derive macro's code on the attribute's line); a line that holds a string is code, so one string of a table on a line of its own is reported |
 | `typescript-untested` | the test runner's own coverage for vitest, jest and `bun test`; for any other runner in Node (`node --test`, tsx) the ranges Node itself writes under `NODE_V8_COVERAGE`, placed on the file's lines through Node's type stripping or the source map Node keeps. Where a vitest project holds no coverage provider, Rail lends it one (above). What the project's own settings leave out of coverage is measured all the same: the changed files are named on the command line | the project's `test` script, through its package manager | a line that holds only types, a file that holds only types, `*.d.ts` and `*.config.*` files, a workspace member's files from the root |
@@ -123,7 +202,10 @@ What each was seen to get wrong or not cover:
 - **Python.** In a project installed into its environment as a copy (`pip install .`, not editable) the
   tests import the copy, so a change is tested by nothing, in `verify` either. The sensor sees that (nothing
   of the changed file's folder ran, and the environment finds its module in another file) and says it could
-  not run, with the install to make. uv projects are installed editable. An abstract method's `raise NotImplementedError` is reported when added. The pins of
+  not run, with the install to make. uv projects are installed editable. For a uv or poetry project the
+  sensor starts pytest as the `pytest` program is started, where it ran `python -m pytest` before: the folder
+  the run starts in is then not on the import path, as it is not in `verify`. That was not run on a project
+  that imports its code from that folder alone. An abstract method's `raise NotImplementedError` is reported when added. The pins of
   coverage for Python 3.8 and 3.9 were not run here.
 - **Go.** A file behind a build tag the tests need is passed over, since `verify` passes no tag either. Code
   put in `func main` is never reported. Cgo files were not tried.
@@ -349,9 +431,10 @@ The same was then done on two more projects, six tickets each, twice (2026-11-29
   - In two, the change edited an old test. The triage run answered `lost`, the worker added the changed
     behaviour to its own Done Contract, and the next answer was `contract`. A contract the worker amends is
     on the pull request's "Read these" (`rail docs triage`).
-  - One run excused five findings at once. A triage run answers one question, and a stopping answer sends
-    the change back, so the five were answered over four ships: five rounds, a stuck diagnosis and 1.50
-    dollars, against 0.25 to 0.70 for the six others.
+  - One run excused five findings at once. A triage run answers one question, and at the time a stopping
+    answer sent the change back at once, so the five were answered over four ships: five rounds, a stuck
+    diagnosis and 1.50 dollars, against 0.25 to 0.70 for the six others. Since then every open question about
+    a patch is answered before the change goes back (`rail docs triage`); that has not been run with a model.
 - The engine changed while these ran. Ten of the toolz runs had the run of the new tests against the old
   code (`rail docs triage`): the tests failed there in every one, as they should, so `new-test` was not
   raised. Six had `python-untested` and `python-undeclared`: neither reported a line.
@@ -457,15 +540,19 @@ fix = "Say it another way."
 ## How the step works
 
 **One step, last.** `sensors` runs after `checks`, at ship and in CI, so `verify` and the Done Contract speak
-first. Each sensor whose `paths` the change touches runs in the ticket's worktree, through the same shell and
-within the same `timeout_secs` as a check. A failure counts toward the retry budget like any step
+first. It runs whether they passed or not: one ship gives every failure it can (`rail docs loop`). Each sensor
+whose `paths` the change touches runs in the ticket's worktree, through the same shell and within the same
+`timeout_secs` as a check. A sensor that could not run, ran out of time or printed nothing the engine can read
+does not end the step: the others still run, and the step's output names it beside their violations. A failure counts toward the retry budget like any step
 (`rail docs retries`). With no sensor due, the step is not run, and a project with every sensor off has no
 such step. A language's sensor runs in each project of that language the change touches, in the project's folder.
 
 **Before the ship.** `rail sensors NN`, or `rail sensors` in the ticket's worktree, runs the same sensors on
 the change as the worktree has it now: edits that are not committed and files git does not track yet count as
 the change. It keeps the same violations the step would, prints them the same way, and records nothing, so it
-is no attempt and writes no event. A worker run started by `rail work` may call it. The build guide asks the
+is no attempt and writes no event. When a sensor rewrote a tracked file, the command puts that file back as it
+was before the sensors ran, edits that are not committed included, and says which sensor did it; a file a
+sensor left behind stays, and the command names it. A worker run started by `rail work` may call it. The build guide asks the
 worker to run it before `rail advance`, as it runs the checks; the step at ship stays the one that counts.
 In 30 model runs no worker ran it (`rail docs guides`), so `rail work` runs the ship's checks itself after
 its worker stops, the sensors among them, and the same worker goes on with what they find, as no attempt
@@ -523,7 +610,7 @@ For exit 127 or 126 the tool is missing, and the brief says to install it. Exit 
 it cannot check anything here, with why in its output (`rail docs retries`): Rail's own sensors end so when
 `$RAIL_BASE` and HEAD share no commit in the clone, since every file of the change is found from the base and
 none would be found. For any other exit the tool crashed, or its command or config is wrong, and the brief
-says so: a change that broke what the tool reads is the agent's to fix, and the sensor itself is a person's. `rail doctor` lists each sensor whose tool is not on
+says so: a change that broke what the tool reads is the agent's to fix, and the sensor itself is a person's. One exit of Rail's own `-untested` sensors is no "could not run": 3, for tests that failed with coverage on, fails the step as an attempt (Added lines no test ran, above). `rail doctor` lists each sensor whose tool is not on
 the machine, before a ship finds out.
 
 **Choosing a sensor.** A good one is fast, reads source text without a build, and reports a kind of mistake

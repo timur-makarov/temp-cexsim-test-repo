@@ -17,7 +17,9 @@ Only closed questions go here. Whether a change is good stays the reviewer's que
   ticket at its retry cap", below).
 - **Answered before any review.** A shipped ticket with an open question is `reviewing`, and `rail next`
   answers `TRIAGE` with `rail advance NN`. `advance` starts one run for each open question, then the review
-  runs the patch needs, so no review is spent on a patch that is about to change. A ticket whose change needs
+  runs the patch needs, so no review is spent on a patch that is about to change. Every open question about
+  the patch is answered before the change goes back to the worker: an answer that stops the change does not
+  end the step while another question is open, so one brief holds every answer that stopped it. A ticket whose change needs
   no reviewer (`[review] skip_paths`) still gets its questions answered.
 - **The run** starts as a review run starts: in the ticket's worktree, with the brief on stdin, tools that read
   and run, and no push. The brief holds the question, the answers with what each means, the fact, and only
@@ -30,14 +32,15 @@ Only closed questions go here. Whether a change is good stays the reviewer's que
   named file is in the change. The event's `evidence_ok` says how the check went.
 - **An answer that stops the change** fails the step `triage`. The ticket is `implementing` again, and the
   worker's brief (`STEP_FAILED`) holds the question, the fact, the answer with what it means, the run's reason
-  and what to do; `action.facts.triage` has the same as values. The failure counts toward the retry budget
-  like any failed step (`rail docs retries`), and two stops by the same answer to the same type are the same
-  failure. Nothing goes to the refuter: a second run on the first one's answer is not added.
+  and what to do, for each answer that stopped the change; `action.facts.triage` has the same as values, one
+  for each such answer. The runs on one patch are one attempt toward the retry budget, however many of their
+  answers stop the change (`rail docs retries`), and two stops by the same answers to the same types are the
+  same failure. Nothing goes to the refuter: a second run on the first one's answer is not added.
 - **An answer that holds the ticket for a person** fails `triage` too, and the ticket then waits for a person
   under the wait the answer names. Only `secret` has one (`SECRET_FOUND`, below).
 - **The next patch** is asked again only if the fact still holds. The same patch shipped again keeps its
-  stopping answer, and `triage` fails with no run, unless `rail amend` changed the contract since: the contract
-  is part of what was asked, so the question is raised once more.
+  stopping answers, and `triage` fails with no run, once for each of them, unless `rail amend` changed the
+  contract since: the contract is part of what was asked, so the question is raised once more.
 - **A line the author wrote** is asked about once. Where the fact is such a line and not what the patch does
   (a comment, a row of the ticket, a line of `.gitleaksignore`), an answer that lets it through stands for the
   ticket's later patches too, while the line stays as it is and until `rail amend` changes the contract.
