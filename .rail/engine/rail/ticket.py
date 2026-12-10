@@ -4,6 +4,7 @@ import difflib
 import hashlib
 import json
 import re
+import time
 import tomllib
 
 # AUTO: the engine accepts the contract and merges. PERSON: the engine accepts the contract and a person merges.
@@ -35,6 +36,10 @@ _DECIDED = re.compile(r"^\s*[-*]\s+VERIFIED:\s*decided, not checked\s*:\s*(\S.*)
 _NOT_TESTED = re.compile(r"^\s*(?:[-*]\s+)?not tested:\s*(\S.*)$", re.I)
 _NOTICED = re.compile(r"^\s*(?:[-*]\s+)?Noticed:\s*(\S.*)$")
 _DECIDED_BARE = re.compile(r"^\s*[-*]\s+VERIFIED:\s*decided, not checked\s*:?[\s.]*$", re.I)
+# A line under `## Assumptions` that starts with one of the two words, and the form a row has.
+_ROW_WORD = re.compile(r"^\s*(?:[-*]\s+)?(?:assumed|verified)\b", re.I)
+_ROW = re.compile(r"^\s*[-*]\s+(?:ASSUMED|VERIFIED):")
+CLOCK_SLACK = 300  # seconds a `## Grilling` time may be ahead of this machine's clock: another machine wrote it
 
 
 def rank(tier):
@@ -226,8 +231,20 @@ def vacuous(command):
     return bool(re.search(r"\|\|\s*(true|:|exit 0)\s*$", c))
 
 
-def lint(ticket, expect_id=None):
-    """Ticket lint: everything that makes a ticket malformed. Open ASSUMED rows are not checked here."""
+def _grill_time(text):
+    """A `## Grilling` time in seconds since the epoch, or None when it is absent or not in the form."""
+    import calendar
+    for form in ("%Y-%m-%dT%H:%M:%SZ", "%Y-%m-%dT%H:%MZ"):
+        try:
+            return calendar.timegm(time.strptime(text or "", form))
+        except ValueError:
+            pass
+    return None
+
+
+def lint(ticket, expect_id=None, now=None):
+    """Ticket lint: everything that makes a ticket malformed. Open ASSUMED rows are not checked here. `now` (seconds
+    since the epoch) stands in for the clock."""
     errors = list(ticket.errors)
     if errors:
         return errors
@@ -281,7 +298,22 @@ def lint(ticket, expect_id=None):
     if any(_DECIDED_BARE.match(line) for line in ticket.sections.get("Assumptions", "").splitlines()):
         errors.append("a 'VERIFIED: decided, not checked:' row needs, after the colon, what you decided, your reason and"
                       " what it costs if you are wrong: a decision with no reason can't be checked later")
-    errors += ticket.grilling()[1]
+    # Not tested with a model run: the wording of the two errors below.
+    for line in ticket.sections.get("Assumptions", "").splitlines():
+        # A row written another way is in no brief: the brief lists the `ASSUMED:` rows, and nobody verifies the rest.
+        if _ROW_WORD.match(line) and not _ROW.match(line):
+            errors.append(f"Assumptions: a row starts with 'ASSUMED:' or 'VERIFIED:', and this one does not:"
+                          f" '{line.strip()}'. Write it as '- ASSUMED: what is assumed', so that it is verified before"
+                          " the work")
+    record, found = ticket.grilling()
+    errors += found
+    for key in ("started", "confirmed"):
+        at = _grill_time((record or {}).get(key))
+        current = time.time() if now is None else now
+        if at is not None and at > current + CLOCK_SLACK:
+            said = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(current))
+            errors.append(f"Grilling: {key.capitalize()} is {record[key]}, which is later than now ({said}). Write the"
+                          " time it happened, in UTC: rail stats counts from it")
     for payload in ticket.check_lines():
         if not _ticked(payload):
             errors.append(f"Check: put the command in backticks (got '{payload}')")

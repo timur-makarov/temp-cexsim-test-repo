@@ -16,7 +16,7 @@ from .project import advice_path, ticket_path
 from .state import ISSUE, after_name
 from .review import describe_finding
 from .ticket import Ticket
-from .util import CANNOT_CHECK, NOT_COUNTED, not_run_help, tried_help
+from .util import CANNOT_CHECK, NOT_COUNTED, failures_said, family, not_run_help, tried_help
 
 TRANSITIONS = {"ACCEPT_AUTO", "CLAIM", "RESUME", "CONSULT", "GO", "REBASE_BEHIND", "CONTRACT_MERGED", "STUCK",
                "RESTART", "DIAGNOSE", "REBASE_AFTER"}
@@ -119,10 +119,9 @@ def _failure_output(f, e):
         kept = json.loads(f.project.cache_read("failure", f.id) or "null")
     except ValueError:
         return ""
-    if not isinstance(kept, dict) or kept.get("patch_id") != e.get("patch_id") or \
-            e.get("signature") not in (kept.get("signatures") or []):
+    if not isinstance(kept, dict) or kept.get("patch_id") != e.get("patch_id"):
         return ""
-    return kept.get("output") or ""
+    return (kept.get("outputs") or {}).get(e.get("signature") or "") or ""
 
 
 def _advice(f, step):
@@ -139,6 +138,13 @@ def _stuck_facts(f):
     """Why each capped step waits: the same failure at the budget, or the cap on failures of any kind."""
     return [{"step": step, "why": f.capped_why[step], "attempts": f.attempts[step],
              "budget": f.project.config["retry"]["budget"]} for step in f.capped]
+
+
+def _on_base(failed):
+    """Whether a ship's failures may all be a red base's: one of them is at verify or at the product, and each of the
+    others is one the ship did not count."""
+    based = [e for e in failed if family(e.get("step")) in ("verify", "product")]
+    return bool(based) and all(e in based or e.get("counted") is False for e in failed)
 
 
 def _could_not_run(f, steps):
@@ -291,21 +297,24 @@ def _facts_split(f):
 
 
 def _facts_step_failed(f):
-    e = f.last_fail
-    output = _failure_output(f, e)
-    if flakes.TOLD not in output and any(x["step"] == e.get("step") and x["patch_id"] == e.get("patch_id")
-                                         for x in flakes.of(f.t.events)):
-        output = f"{output}\n\n{flakes.TOLD}".strip()  # another machine's ship: the journal still says so
-    found = {**_shared(f), "cwd": f.cwd, "output": output,
-             "failed": {key: e[key] for key in ("step", "status", "detail", "signature", "counted", "tools_down")
-                        if e.get(key) is not None},
-             "findings": _finding_facts(f), "person_note": f.person_note}
-    if e.get("status") != "could_not_run" and not e.get("tools_down"):  # an attempt at the work itself
-        found.update(tried=_ticket_now(f).tried(), advice=_advice(f, e.get("step")))
-    if e.get("step") == "triage":
-        # The answer that stopped the change is in the journal, so every clone's brief has it.
+    failed, flaky = f.last_fails or [f.last_fail], flakes.of(f.t.events)
+    failures = []
+    for e in failed:
+        output = _failure_output(f, e)
+        if flakes.TOLD not in output and any(x["command"] == flakes.command_of(e) and x["patch_id"] == e.get("patch_id")
+                                             for x in flaky):
+            output = f"{output}\n\n{flakes.TOLD}".strip()  # another machine's ship: the journal still says so
+        failures.append({**{key: e[key] for key in ("step", "status", "detail", "signature", "counted", "tools_down")
+                            if e.get(key) is not None}, "output": output})
+    found = {**_shared(f), "cwd": f.cwd, "failures": failures, "findings": _finding_facts(f),
+             "person_note": f.person_note}
+    if any(e.get("status") != "could_not_run" and not e.get("tools_down") for e in failed):  # an attempt at the work itself
+        found.update(tried=_ticket_now(f).tried(),
+                     advice=next((said for e in failed if (said := _advice(f, e.get("step")))), None))
+    if failed[-1].get("step") == "triage":
+        # The answers that stopped the change are in the journal, so every clone's brief has them.
         from . import triage
-        found["triage"] = triage.stop_facts(f.t.events, e.get("question"))
+        found["triage"] = [x for e in failed if (x := triage.stop_facts(f.t.events, e.get("question")))]
     return found
 
 
@@ -682,8 +691,41 @@ def _render_split(x):
     ]) + _note(x)
 
 
+def _render_failures(x):
+    """The brief for a ship that failed at more than one step, or a patch that more than one triage answer stopped:
+    every failure, each under its own step."""
+    # Not tested with a model run: the wording of this brief.
+    nn, failed = x["ticket"], x["failures"]
+    tried = "".join(f"\n{line}" for line in _tried_lines(x))
+    advice = (f"\n\nConsult advised on this failure:\n## {x['advice'].removeprefix('## ')}" if x.get("advice") else "")
+    ends = advice + _findings(x, "Open review findings:") + _note(x)
+    if x.get("triage"):
+        from . import triage
+        answers = "\n\n".join(triage.stop_said(found) for found in x["triage"])
+        return (f"Ticket {nn} shipped, and {len(x['triage'])} triage answers stopped it. Each is below.\n\n{answers}\n\n"
+                f"Nothing has changed since. Do each of these in {x['cwd']}, then run: rail advance {nn}\n"
+                f"{tried_help('triage', x['ticket_file'])}{tried}".rstrip()) + ends
+    from . import sensors
+    unrun = [e for e in failed if e.get("status") == "could_not_run"]
+    told = list(dict.fromkeys(not_run_help(e.get("detail")) for e in unrun
+                              if sensors.HELP not in e.get("output", "") and sensors.UNREAD not in e.get("output", "")))
+    down = next((e["tools_down"] for e in failed if e.get("tools_down")), None)
+    if down:
+        told.append(f"A tool the project declares was out of reach ({tools.down_said(down)}). {tools.DOWN_HELP}")
+    counts = any(e.get("counted", True) for e in failed)
+    help_ = next((said for e in failed if e.get("counted", True) and (said := tried_help(e["step"], x["ticket_file"]))), "")
+    return (f"The last ship of ticket {nn} failed, with {len(failed)} failures. Each is below, under the step that"
+            f" failed.\n\n{failures_said(failed)}\n\nNothing has changed since. Fix each of them in {x['cwd']}, then"
+            f" run: rail advance {nn}" + "".join(f"\n{said}" for said in told)
+            + (f"\n{NOT_COUNTED}" if len(unrun) == len(failed) else "")  # said of commands that could not start
+            + (f"\n{help_}{tried}".rstrip() if counts else "")) + ends
+
+
 def _render_step_failed(x):
-    e, nn, output = x["failed"], x["ticket"], x.get("output") or ""
+    if len(x["failures"]) > 1:
+        return _render_failures(x)
+    e, nn = x["failures"][0], x["ticket"]
+    output = e.get("output") or ""
     end = f".\n{output}\n\n" if output else ". "
     if e.get("status") == "could_not_run":
         from . import sensors
@@ -706,7 +748,7 @@ def _render_step_failed(x):
         # Not tested with a model run: this wording. The answer is the journal's, so the cache's output is not shown.
         from . import triage
         return (f"Ticket {nn} shipped, and a triage answer stopped it ({e.get('detail', '')}).\n"
-                f"{triage.stop_said(x['triage'])}\n\nNothing has changed since. Do that in {x['cwd']}, then run:"
+                f"{triage.stop_said(x['triage'][0])}\n\nNothing has changed since. Do that in {x['cwd']}, then run:"
                 f" rail advance {nn}\n{tried_help(e.get('step'), x['ticket_file'])}{tried}".rstrip()) + advice \
             + _findings(x, "Open review findings:") + _note(x)
     return (f"The last ship of ticket {nn} failed at '{e.get('step')}': {e.get('detail', '')}{end}Nothing has changed"
@@ -1014,11 +1056,11 @@ ROWS = [
      _facts_setup_failed),
     ("VERIFY_ASSUMPTIONS", "agent", "agent_task",  lambda f: f.state == "implementing" and f.open_assumptions,
      _facts_assumptions),
+    # The last ship failed at verify or at the product's start, and at nothing that is the change's own to mend.
     ("RED_BASE",           "none",  "rest",        lambda f: f.state == "implementing" and f.red_base and f.last_fail
-                                                   and ((f.last_fail.get("step") or "").split(":")[0] == "verify"
-                                                        or f.last_fail.get("step") == "product") and not f.dirty,
+                                                   and _on_base(f.last_fails) and not f.dirty,
      lambda f: (f"the product does not start on the base branch either, so ticket {f.id} waits: a fix ticket for the"
-                f" base comes first." if f.last_fail.get("step") == "product" else
+                f" base comes first." if any(e.get("step") == "product" for e in f.last_fails) else
                 f"verify fails on the base branch too, so ticket {f.id} waits: a fix ticket for the base comes first.")),
     ("CONFLICT",           "agent", "agent_task",  lambda f: f.state == "implementing" and f.conflict and not f.dirty,
      _facts_conflict),
@@ -1054,6 +1096,10 @@ ROWS = [
                # Not tested with a model run: the sentence for a ticket that has no pull request.
                f"Ticket {f.id} shipped and has no open pull request: run rail next --ticket {f.id}, which opens one."
                if not f.pr_open else
+               # Not tested with a model run: the sentence for a push the pull request does not show yet.
+               f"Ticket {f.id} shipped and its branch is on the remote. GitHub does not show the push on {_pr_of(f)}"
+               f" yet, which takes a moment: run rail next --ticket {f.id} again. There is nothing to push."
+               if f.push_unseen else
                f"Ticket {f.id} shipped; its branch isn't pushed to {_pr_of(f)} yet: run rail advance {f.id}. If that answer"
                " has a `push` step that failed, the remote refuses the push: do what the step says, and don't run"
                " rail advance again until the two branches agree."),

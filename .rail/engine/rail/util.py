@@ -173,8 +173,19 @@ def tried_help(step, ticket):
             " The next attempt reads it, and it may start with none of what you know now.")
 
 
+def failures_said(failures):
+    """Several failures of one run of the checks as a brief shows them: each under the step that failed, with how it
+    ended and what it printed. A failure is {step, detail, output, status}."""
+    blocks = []
+    for x in failures:
+        head = f"'{x['step']}'" + (" could not run" if x.get("status") == "could_not_run" else "")
+        blocks.append(head + (f": {x['detail']}" if x.get("detail") else ":")
+                      + (f"\n{x['output']}" if x.get("output") else ""))
+    return "\n\n".join(blocks)
+
+
 # What to do about it, for the agent's brief.
-MISSING_HELP = ("Nothing was checked: the shell couldn't start the command or a tool it calls, which isn't on this"
+MISSING_HELP =("Nothing was checked: the shell couldn't start the command or a tool it calls, which isn't on this"
                 " machine or isn't executable. If your change removed, renamed or broke it, put it back. Otherwise"
                 " rail doctor says which tool or toolchain is missing: Rail installs the tools it lists itself and"
                 " no toolchain. Install what is left here to go on, and open a ticket so that [commands] provision"

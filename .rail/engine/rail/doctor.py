@@ -239,6 +239,10 @@ def cloud_checks(project):
     return found
 
 
+NO_TESTS = ("(none named, so the -untested sensor is left out: give the entry tests = the command that runs the tests"
+            " of its verify)")
+
+
 def project_line(p):
     """One project as doctor prints it: where it comes from, its paths, what it uses and its commands."""
     source = ("declared in [[projects]]" if p["folder"] is None else
@@ -248,7 +252,10 @@ def project_line(p):
                                       "changed by its [[projects]] entry" if p["entry"] else ""])))
     return (f"{source}; paths {', '.join(p['paths']) or '(none)'}"
             + (f"; uses {', '.join(p['uses'])}" if p["uses"] else "")
-            + f"; setup: {p['setup'] or '(none)'}; verify: {p['verify'] or '(none)'}")
+            + f"; setup: {p['setup'] or '(none)'}; verify: {p['verify'] or '(none)'}"
+            # A project of a language whose entry replaced verify: the tests its untested-line sensor measures.
+            + ("" if p.get("tests") is None or not p["profile"] else
+               f"; tests: {p['tests'] or NO_TESTS}"))
 
 
 def kind_of(line):

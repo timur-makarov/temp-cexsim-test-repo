@@ -28,9 +28,14 @@ node_modules/.bin folders on PATH as a package manager gives them, so the comman
   it once types and comments are gone, so a `type`, an `interface`, an `import type`, a comment or a lone closing
   brace is never reported.
 
-A changed file with code that no test loads is reported at its first line. Exit 0 with no finding, 1 with some, 2
-when the tests fail under coverage, the report can't be read or the provider can't be fetched, 127 when node is
-missing.
+Where the project's [[projects]] entry replaces verify, the tests are the command its `tests` names (RAIL_TESTS)
+in the `test` script's place. A command that starts a script of package.json (`pnpm run test:unit`, `npm test`) is
+read as that script is, and gets the flags through the manager; any other command is read as a script's text is,
+and gets the flags itself.
+
+A changed file with code that no test loads is reported at its first line. Exit 0 with no finding, 1 with some, 3
+when the tests fail under coverage, 2 when the report can't be read or the provider can't be fetched, 127 when
+node is missing.
 
 usage: untested_typescript.py
 """
@@ -50,6 +55,7 @@ import urllib.parse
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.dont_write_bytecode = True  # no __pycache__ beside Rail's scripts: they are files of the project's repository
 sys.path.insert(0, HERE)
 import untested  # noqa: E402
 
@@ -389,11 +395,21 @@ def supplied(vitest):
 def run_tests(command, env):
     done = subprocess.run(command, shell=True, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                           stderr=subprocess.STDOUT, text=True, errors="replace")
+    untested.ran(done.returncode, done.stdout)
     if done.returncode != 0:
-        print(f"The tests failed under coverage (`{command}` exited {done.returncode}), so nothing was measured:\n"
-              f"{done.stdout[-SHOWN:]}", file=sys.stderr)
+        FAILED.append(untested.tests_failed(command, done.stdout, SHOWN))
         return False
     return True
+
+
+FAILED = []  # the exit code for tests that failed in this run, once they have
+
+
+def named_script(command, scripts):
+    """The text of the package.json script that a command of the form `MANAGER [run] NAME` starts, or None. `bun
+    test` is Bun's own runner and no script."""
+    found = re.fullmatch(r"\s*(?:(?:pnpm|npm|yarn)\s+(?:run\s+)?|bun\s+run\s+)(\S+)\s*", command)
+    return scripts.get(found.group(1)) if found else None
 
 
 # ---- what a line holds once types and comments are gone
@@ -712,6 +728,29 @@ def lcov_run(m, command, env, script, name, folder, files, direct=False):
     return hits
 
 
+GATES = ("vitest.config.", "vite.config.", "vitest.workspace.", "jest.config.", "package.json", "bunfig.toml")
+
+
+def own_gate():
+    """Whether the project may fail its tests by a coverage threshold of its own: a file that holds a runner's
+    settings, here or in a folder above up to the repository's root, says `threshold` (vitest's
+    `coverage.thresholds`, jest's `coverageThreshold`, bun's `coverageThreshold`). The sensor's flags set every
+    threshold to nothing, so its run would pass where the project's own fails."""
+    here, root = os.path.realpath("."), top()
+    while True:
+        for name in os.listdir(here):
+            if name.startswith(GATES) and os.path.isfile(os.path.join(here, name)):
+                try:
+                    with open(os.path.join(here, name), encoding="utf-8", errors="replace") as f:
+                        if "hreshold" in f.read():
+                            return True
+                except OSError:
+                    pass
+        if here == root or os.path.dirname(here) == here:
+            return False
+        here = os.path.dirname(here)
+
+
 def main():
     data = profile()
     files = sources(data["tests"])
@@ -719,10 +758,15 @@ def main():
         return 0
     try:
         with open("package.json", encoding="utf-8") as f:
-            script = (json.load(f).get("scripts") or {}).get("test")
+            scripts = json.load(f).get("scripts") or {}
     except (OSError, ValueError) as e:
         print(f"package.json could not be read: {e}", file=sys.stderr)
         return 2
+    # The project's own test command, where its [[projects]] entry names one: a script of package.json it starts is
+    # read as the `test` script is, and any other command is the text to read and to run.
+    own = untested.own_tests()
+    script = (named_script(own, scripts) or own) if own else scripts.get("test")
+    direct = bool(own) and script == own
     if not script:
         print("package.json has no `test` script, so there are no tests to measure.", file=sys.stderr)
         return 2
@@ -730,17 +774,21 @@ def main():
         print("no node on PATH", file=sys.stderr)
         return 127
     m = manager(data["managers"])
-    command, env = test_command(m), dict(os.environ)
+    command, env = own or test_command(m), dict(os.environ)
     name, part = runner(script)
+    if untested.serving() and (part or (name != "node" and own_gate())):
+        return None  # the run with coverage on would not be the project's own test run: verify runs that
     if part:
-        command, env = part, dict(env, PATH=bins())
+        command, env, direct = part, dict(env, PATH=bins()), True
+    elif direct:
+        env = dict(env, PATH=bins())
     try:
         texts = stripped(files)
         if name == "node":
             hits = v8(command, env, files, texts)
         else:
             with tempfile.TemporaryDirectory(prefix="rail-lcov-") as folder:
-                hits = lcov_run(m, command, env, script, name, folder, files, direct=bool(part))
+                hits = lcov_run(m, command, env, script, name, folder, files, direct=direct)
     except Unfetched as e:
         print(e, file=sys.stderr)
         return 2
@@ -748,7 +796,7 @@ def main():
         print(f"The coverage could not be read: {e}", file=sys.stderr)
         return 2
     if hits is None:
-        return 2
+        return FAILED[0] if FAILED else 2
     # A tool or a source map lists a closing brace or a comment where it put code out for it: such a line is no
     # line a test runs.
     for path in files:
@@ -762,4 +810,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(untested.serve("typescript-untested", main))

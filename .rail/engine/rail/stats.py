@@ -82,11 +82,25 @@ def _ended(severity, last):
     return last.get("outcome")
 
 
+def _merged_by_hand(project, tickets, states):
+    """A person who merges with GitHub's button, in a repository whose squash message is not the pull request's
+    description, makes a squash commit that names no ticket (no `Ticket:` trailer). The ticket merged all the
+    same: its merge is the last commit of the base branch that changed its journal."""
+    for nn, t in tickets.items():
+        if not t.merged and states.get(nn) == "merged":
+            t.merged = gitx.out(["log", "-1", "--first-parent", "--format=%H", project.base_ref, "--", events_path(nn)],
+                                project.root).strip() or None
+
+
 def _first_try(t, ships):
-    """No counted ship step failed before the ticket first shipped."""
+    """No ship step failed before the ticket first shipped, a step that could not run included: that ship did not
+    ship either. A ship that failed for a red base alone is not held against the ticket: none of its failures is
+    counted, and one of them says `red base`."""
     before = t.events[:t.events.index(ships[0])] if ships else t.events
-    return not any(e.get("event") == "step" and e.get("result") == "fail" and e.get("counted", True)
-                   and family(e.get("step")) in SHIP_STEPS for e in before)
+    failed = [e for e in before if e.get("event") == "step" and e.get("result") == "fail"
+              and family(e.get("step")) in SHIP_STEPS]
+    red = {e.get("ship") for e in failed if e.get("detail") == "red base"}
+    return not any(e.get("counted", True) or e.get("ship") not in red for e in failed)
 
 
 def _amended_after_acceptance(t):
@@ -378,6 +392,7 @@ def collect(project, tickets, since=None, states=None, now=None):
     numbers count the tickets requested on or after `since`, whatever became of them; `states` says which were
     dropped."""
     start = _since(since) if since else None
+    _merged_by_hand(project, tickets, states or {})
     merged_at = _merge_times(project, tickets)
     reverted = _reverted(project, tickets)
     _journals_of_reverted(project, tickets)
@@ -526,7 +541,9 @@ def collect(project, tickets, since=None, states=None, now=None):
                 consults += 1
                 consult_usd += e.get("cost_usd") or 0
             elif e.get("event") == "step" and e.get("status") in ("ran", "could_not_run"):
-                step = steps.setdefault(e.get("step"), {"runs": 0, "failed": 0, "could_not_run": 0})
+                # A part of a project's verify is a row of its own: `verify:api (tests)`.
+                named = f"{e.get('step')} ({e['part']})" if e.get("part") else e.get("step")
+                step = steps.setdefault(named, {"runs": 0, "failed": 0, "could_not_run": 0})
                 step["runs"] += 1
                 step["could_not_run" if e["status"] == "could_not_run" else "failed"] += e.get("result") == "fail"
                 if e.get("step") in REVIEW_STEPS:

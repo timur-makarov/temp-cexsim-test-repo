@@ -1,5 +1,6 @@
 """State derivation. State is derived from git and the journal, never stored."""
 
+import hashlib
 import os
 import re
 
@@ -12,6 +13,24 @@ OPEN = ("implementing", "reviewing", "in-ci", "merge-ready")  # claimed and not 
 ISSUE = re.compile(r"github#(\d+)")  # an `after` entry that names a GitHub issue: the ticket waits for its work
 SHIP_STEPS = ("rebase", "ticket-lint", "assumptions", "scope", "change", "rules", "migration", "size", "doc-lint",
               "dependencies", "verify", "checks", "sensors", "product")
+
+
+# The events that end a round of step events, whatever comes next: what changes the counts, or closes a ship.
+ROUND_ENDS = ("continued", "accepted", "amended", "restarted", "consulted", "shipped")
+
+
+def round_of(i, e):
+    """What tells the round of the step event `e`, the `i`th of the journal, from the round before it: the ship it
+    is a step of; for a triage run after the ship, the patch it asks about; and for any other step, itself."""
+    if e.get("ship"):
+        return "ship", e["ship"]
+    return ("triage", e.get("patch_id")) if e.get("step") == "triage" else ("step", i)
+
+
+def joined(signatures):
+    """One signature for all the failures of a round: the same failures give the same one in whatever order they
+    ran, and a round with one failure more or one fewer gives another."""
+    return hashlib.sha256("\n".join(sorted(signatures)).encode()).hexdigest()[:12]
 
 
 def kind_paths(config):
@@ -102,6 +121,7 @@ class Facts:
         self.dirty = []
         self.shipped = None
         self.last_fail = None
+        self.last_fails = []     # every failed step of the round the last failure is in
         self.machine_stuck = None
         self.split = None
         self.setup_failed = None
@@ -119,6 +139,7 @@ class Facts:
         forge = getattr(project, "forge", None)
         self.forge = forge if forge is not None and forge.ok else None
         self.ci, self.ci_failing, self.conflict, self.behind, self.pushed = None, [], False, False, None
+        self.push_unseen = False  # the branch is on the remote, and the pull request does not show its head yet
         self.merge_note = project.cache_read("merge", t.id)
         self.red_base = None
         self.sweep = bool(self.ticket) and (self.ticket.get("external_id") or "").startswith("sweep#")
@@ -232,36 +253,84 @@ class Facts:
             self.machine_stuck = (last[-1] if last else {"step": step}, self.attempts.get(step, 0))
 
     def _budgets(self, project, events):
-        """Retry budgets and the waits derived from the journal. A step is stuck when it fails the same way
-        retry.budget times in a row; whatever the failures, retry.cap of them since it last passed wait for a person."""
+        """Retry budgets and the waits derived from the journal (rail docs retries). The unit is a round: the step
+        events one run of checks wrote, which is every step of one ship, or the triage runs that answer one patch's
+        open questions, or one step event of any other kind. A round with a failure that counts is one attempt,
+        however many of its steps failed, counted at the first of them. A ticket is stuck when a round fails the same
+        way retry.budget times in a row; whatever the failures, retry.cap attempts at one step since it last passed
+        are stuck too."""
         budget, cap = project.config["retry"]["budget"], project.config["retry"]["cap"]
         attempts, same, seen, consulted, since, failing = {}, {}, {}, {}, 0, None
         faults = {}      # step: [what failed, times in a row the same way, times in a row] for the machine's failures
-        passed = None    # a step whose last event passed: its counts reset once the run leaves that step
+        held = []        # the step events of the round being read
+        row = [None]     # the step the last failed ship was counted at: the next ship repeats it or starts a new row
 
-        def settle():
-            # Each Check: line is its own event at the step 'checks'. A line that passes before a later line
-            # fails is no pass of the step, so a pass resets the counts only when no failure follows it.
-            if passed is not None:
-                attempts[passed] = same[passed] = 0
-                seen.pop(passed, None)
-                consulted.pop(passed, None)
-                faults.pop(passed, None)
+        def close():
+            """The round is read to its end: count it."""
+            nonlocal failing
+            by_step = {}
+            for e in held:
+                by_step.setdefault(e.get("step"), []).append(e)
+            for step, found in by_step.items():
+                # The machine's failure, not the change's: a program the shell could not start, or a declared tool
+                # out of reach. It spends no attempt; the same one twice in a row waits for a person.
+                machine = [e for e in found if e.get("result") != "pass" and e.get("counted") is False
+                           and family(step) in SHIP_STEPS and (e.get("status") == "could_not_run" or e.get("tools_down"))]
+                failed = any(e.get("result") != "pass" and e.get("counted", True) for e in found)
+                if machine:
+                    what = [sorted(e["tools_down"]) if e.get("tools_down") else e.get("signature") or e.get("detail")
+                            for e in machine]
+                    was = faults.get(step) or [None, 0, 0]
+                    faults[step] = [what, was[1] + 1 if was[0] == what else 1, was[2] + 1, machine[-1]]
+                elif failed:
+                    faults.pop(step, None)
+                # A step with several events in a round, such as `checks` with one for each Check: line, passed
+                # only when none of them failed: a line that passes beside one that fails is no pass of the step.
+                if not failed and found[-1].get("result") == "pass":
+                    attempts[step] = same[step] = 0
+                    seen.pop(step, None)
+                    consulted.pop(step, None)
+                    if not machine:
+                        faults.pop(step, None)
+            counted = [e for e in held if e.get("result") != "pass" and e.get("counted", True)]
+            if counted:
+                # One attempt, at the first step that failed. It is the same failure again when the round before it
+                # at that step had the same failures, all of them: a round that lost one of them is progress. Ships
+                # share one row, so a ship that failed elsewhere in between ends it.
+                step, sig = counted[0].get("step"), joined(e.get("signature") or "" for e in counted)
+                shipped = bool(counted[0].get("ship")) and step != "triage"
+                repeat = attempts.get(step) and seen.get(step) == sig and (not shipped or row[0] == step)
+                same[step] = same.get(step, 0) + 1 if repeat else 1
+                attempts[step] = attempts.get(step, 0) + 1
+                seen[step] = sig
+                if shipped:
+                    row[0] = step
+                if step in consulted:
+                    consulted[step] += 1
+                failing = step
+            held.clear()
 
         accepted_at = amended_at = shipped_at = continued_at = -1
         fresh = -1       # where the budget and cap last started again: a person's act, or a diagnosis's remedy
         remedy = None    # the answer of the diagnosis of a stuck ticket, until what it leads to is done
         self.amend_reason = ""
         spent = {}  # what the ticket's runs reported they cost since a person last acted, by what ran
+        current = None
         for i, e in enumerate(events):
             kind = e.get("event")
             if e.get("cost_usd") and kind in ("worked", "step", "consulted"):
                 what = (f"worker {e.get('model') or '(model not reported)'}" if kind == "worked"
                         else "consult" if kind == "consulted" else e.get("step") or "?")
                 spent[what] = spent.get(what, 0.0) + e["cost_usd"]
-            if passed is not None and not (kind == "step" and e.get("step") == passed):
-                settle()
-                passed = None
+            if kind == "step" and e.get("status") in ("ran", "could_not_run"):
+                if round_of(i, e) != current:
+                    close()
+                    current = round_of(i, e)
+                held.append(e)
+                continue
+            if kind in ROUND_ENDS:
+                close()
+                current = None
             if kind == "answered" and e.get("type") == "stuck" and e.get("evidence_ok") is not False:
                 remedy = e.get("answer")
             if (kind == "amended" and remedy == "contract") or (kind == "restarted" and e.get("type") == "stuck"):
@@ -279,31 +348,6 @@ class Facts:
                     accepted_at = i
                 elif e.get("wait") != "BUDGET":  # going on past the budget is no approval of the merge
                     continued_at = i
-            elif kind == "step" and e.get("status") in ("ran", "could_not_run"):
-                step = e.get("step")
-                if e.get("result") == "pass":
-                    passed = step
-                else:
-                    passed = None
-                if (e.get("result") != "pass" and e.get("counted") is False and family(step) in SHIP_STEPS
-                        and (e.get("status") == "could_not_run" or e.get("tools_down"))):
-                    # The machine's failure, not the change's: a program the shell could not start, or a declared
-                    # tool out of reach. It spends no attempt; the same one twice in a row waits for a person.
-                    what = sorted(e["tools_down"]) if e.get("tools_down") else e.get("signature") or e.get("detail")
-                    was = faults.get(step) or [None, 0, 0]
-                    faults[step] = [what, was[1] + 1 if was[0] == what else 1, was[2] + 1, e]
-                elif e.get("result") != "pass" and e.get("counted", True):
-                    faults.pop(step, None)
-                    # The same failure as the last one at this step, or a new one, which is progress. An event with
-                    # no signature, from an older engine, is the same failure as its neighbour.
-                    sig, last = e.get("signature"), seen.get(step)
-                    repeat = attempts.get(step) and (not sig or not last or sig == last)
-                    same[step] = same.get(step, 0) + 1 if repeat else 1
-                    attempts[step] = attempts.get(step, 0) + 1
-                    seen[step] = sig or last
-                    if step in consulted:
-                        consulted[step] += 1
-                    failing = step
             elif kind == "consulted" and e.get("trigger") == "retry_cap":
                 consulted[e.get("step")] = 0  # the failures since consult advised
             elif kind == "accepted":
@@ -313,7 +357,7 @@ class Facts:
                 self.amend_reason = e.get("reason", "")
             elif kind == "shipped":
                 shipped_at = i
-        settle()
+        close()
         self.fresh_at = fresh
         self.consults = sum(1 for e in events if e.get("event") == "consulted")
         pack = os.path.join(project.root, ".rail", "packs", "consult", "bin", "consult")
@@ -459,15 +503,25 @@ class Facts:
         # A branch the engine started again from the base has nothing of the old one's work: what was said of a patch
         # there says nothing of this one, even where the two are the same, such as no change at all.
         again = max((i for i, e in enumerate(t.events) if e.get("event") == "restarted"), default=-1)
+        # While a question about the patch is still open, an answer that stops the change is no verdict yet: every
+        # open question is answered before the change goes back, so that one brief holds every answer.
+        from .triage import open_questions
+        asking = bool(open_questions(t.events, self.patch_id))
         verdicts = [e for e in t.events[again + 1:] if e.get("patch_id") == self.patch_id and (
             e.get("event") in ("shipped", "split_offered") or (e.get("event") == "step" and e.get("result") == "fail"
-                                                              and (family(e.get("step")) in SHIP_STEPS or _stops(e))))]
+                                                              and (family(e.get("step")) in SHIP_STEPS
+                                                                   or (_stops(e) and not asking))))]
         if verdicts and verdicts[-1].get("event") == "shipped":
             self.shipped = verdicts[-1]
         elif verdicts and verdicts[-1].get("event") == "split_offered":
             self.split = verdicts[-1]
         elif verdicts:
             self.last_fail = verdicts[-1]
+            # Every failure of the round the last one is in: the steps of the same ship that failed, or, after a
+            # ship that passed, the triage answers that stopped the patch.
+            tail = verdicts[max((i for i, e in enumerate(verdicts) if e.get("event") != "step"), default=-1) + 1:]
+            mark = self.last_fail.get("ship")
+            self.last_fails = [e for e in tail if (e.get("ship") == mark if mark else not e.get("ship"))]
         red = project.cache_read("red-base", "base")
         fixing = (self.ticket.get("external_id") or "").startswith("red-base#")
         if red and not fixing and red == gitx.rev(project.base_ref, project.root):
@@ -479,6 +533,10 @@ class Facts:
             self.pr = self.forge.full(self.pr)
             tip = gitx.rev(t.ref, project.root)
             self.pushed = self.pr["head"]["sha"] == tip
+            # GitHub shows a push on the pull request a moment after it took it: the branch is on the remote all the
+            # same, and nothing is left to push.
+            self.push_unseen = bool(not self.pushed and project.remote and t.branch and gitx.rev(
+                f"refs/remotes/{project.remote}/{t.branch}", project.root) == tip)
             self.conflict = self.pr.get("mergeable_state") == "dirty"
             # GitHub takes a while to see a push: a branch that already holds the base's tip is not behind, whatever
             # the pull request still says. Without this the engine rebases it again and again in one command.

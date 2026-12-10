@@ -13,7 +13,7 @@ import threading
 import time
 
 from .project import event, parse_events
-from .util import shell, shell_ended, tokens_of
+from .util import failures_said, shell, shell_ended, tokens_of
 
 # The answers whose brief a worker does: a ticket's agent work, after which the runner runs rail advance NN.
 CODES = ("TICKET_LINT", "VERIFY_ASSUMPTIONS", "IMPLEMENT", "REVERT", "STEP_FAILED", "RED_CHECK", "ANSWER_FINDINGS", "CONFLICT",
@@ -36,13 +36,21 @@ def refusal(verb):
             " after you exit: finish the brief, then reply in one line.")
 
 
-def mend_brief(nn, step, output, fixed=()):
-    """What the same worker is told when the ship's checks, run by rail work after it stopped, fail. `fixed` are
-    the files the fix step changed before them."""
+def mend_brief(nn, failures, fixed=()):
+    """What the same worker is told when the ship's checks, run by rail work after it stopped, fail. `failures` are
+    the failures that are the worker's to mend, each {step, detail, output}; `fixed` are the files the fix step
+    changed before them."""
     # Tested with a model run on 2026-11-28 (claude-sonnet-5-5, the Python sample): after 10 failures at `verify` and 5
     # at `sensors`, the next run of the checks passed but once (the mend of a `verify` failure failed `sensors`, and
     # the run after that passed). Other steps: not tested.
     from .steps import fixed_said
+    if len(failures) > 1:
+        # Not tested with a model run: the wording for more than one failure.
+        return (f"You stopped, and the checks a ship runs were run on your work as it stands. {len(failures)} of them"
+                f" failed. Each is below, under the step that failed.\n\n{failures_said(failures)}\n\n"
+                f"Nothing was recorded and this is no attempt. Mend each of them in the worktree of ticket {nn}."
+                + (f"\n{fixed_said(fixed)}" if fixed else ""))
+    step, output = failures[0]["step"], failures[0]["output"]
     return (f"You stopped, and the checks a ship runs were run on your work as it stands. '{step}' failed.\n{output}\n\n"
             f"Nothing was recorded and this is no attempt. Mend it in the worktree of ticket {nn}."
             + (f"\n{fixed_said(fixed)}" if fixed else ""))
@@ -272,7 +280,8 @@ def run(project, f, result, save, minutes=None, mends=None):
               and last.get("effort", "") == effort else "") or ""
     cwd = f.t.worktree or project.root  # a contract for a ticket not yet claimed is written from the project's root
     brief = f"{action['brief']}\n\n{LAST_LINE}\n"
-    env = dict(os.environ, RAIL_TICKET=f.id, RAIL_MODEL=model, RAIL_EFFORT=effort, RAIL_WORKER="1")
+    env = dict(os.environ, RAIL_TICKET=f.id, RAIL_MODEL=model, RAIL_EFFORT=effort, RAIL_WORKER="1",
+               RAIL_RUNNER_SESSION=project.session or "")  # whose claim the worker's own rail commands act on
     if model:
         env["ANTHROPIC_MODEL"] = model
     command = project.config["worker"]["command"]

@@ -74,7 +74,10 @@ gets `uv`.
 
 The other managers of a profile run the same parts through their own runner. How the parts are put together:
 
-- The parts are joined with `&&`, so the first failure ends the project's `verify`.
+- Each part is run and recorded on its own, as an event of the step `verify:NAME` that names the part: a part
+  that fails ends nothing, so one ship says which of the parts fail. A part's name is its kind (`format`, `lint`,
+  `types`, `tests`, `audit`), with its tool where a project has two parts of one kind, as `lint (golangci-lint)`.
+  Where one command is needed, as for the run on the base branch's tests, the parts are joined with `&&`.
 - **The tests that ran are counted.** The engine reads the test runner's own summary out of the output of every
   `verify`, a project's own command too: pytest's last line, `Ran N tests` of Python's unittest, the
   `test result:` lines of `cargo test`, the `# tests` lines of `node --test`, and the summaries of vitest,
@@ -249,6 +252,12 @@ verify = "terraform fmt -check -recursive infra && terraform -chdir=infra valida
 - `paths`, `setup` and `verify` replace the derived ones; `uses` adds to what the workspace's files show.
 - `fix` is the project's own fix step, one command (The fix step, above). A new `verify` with no `fix` leaves
   the project with none.
+- `tests` is the command of a new `verify` that runs the project's tests, such as
+  `tests = "pnpm exec vitest run src"`. The language's `-untested` sensor runs it with coverage on, so the
+  sensor measures the tests the project's verify runs and no others. A new `verify` with no `tests` leaves
+  that sensor out for the project, and the `sensors` step says so (`rail docs sensors`). `tests` without a
+  `verify` in the entry is refused: a project that keeps its profile's verify keeps the profile's test command.
+  `rail doctor` prints the `tests` of such a project, or that none is named.
 - A derived project's commands run in its folder, an entry's or not. A declared project's commands run at the
   repository's root.
 - The config is refused when a `uses` names no project, when the `uses` go in a circle, and when a declared

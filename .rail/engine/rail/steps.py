@@ -13,7 +13,7 @@ from . import config as configmod, counted, doclint, flakes, gitx, rules, tools
 from .project import PRODUCT_SPEC, event, ticket_path
 from .state import raised_tier
 from .ticket import Ticket, lint, rank
-from .util import (NOT_COUNTED, could_not_run, family, match_any, minutes_since, not_run_help,
+from .util import (NOT_COUNTED, could_not_run, failures_said, family, match_any, minutes_since, not_run_help,
                    run_shell, tail, tried_help)
 
 # A step's status: it ran and passed or failed, or the shell could not start its command (could_not_run, a failure
@@ -40,22 +40,41 @@ def normalise(text):
 
 
 class Run:
-    """The receipt of one command: the steps it ran, their events, and the first failure."""
+    """The receipt of one command: the steps it ran, their events, and every failure, in the order they happened."""
 
     def __init__(self, project, t):
         self.project, self.t = project, t
         self.steps, self.events = [], []
         self.files = {}      # journal files to commit with the events: the review runs, the advice
-        self.failure = None  # (step, output)
+        self.failures = []   # each failed step: {step, detail, output, status, event, receipt}
         self.rebased = False
         self.size = None
         self.fixed = []      # the files the fix step changed and committed
+        self.tests_failed = set()  # the projects whose tests failed in this run of the checks
+        self.kept = None     # a folder of this run of the checks: the report of a sensor that ran a verify's tests
+        self.watch = None    # the worktree's uncommitted paths while the checks run in it (Watch)
+
+    @property
+    def failure(self):
+        """(step, output) of the first failure, or None: what a command that has one failure to show reads."""
+        return (self.failures[0]["step"], self.failures[0]["output"]) if self.failures else None
+
+    @failure.setter
+    def failure(self, found):
+        """Say something else about the first failure, or name one that no step recorded."""
+        step, output = found
+        if self.failures:
+            self.failures[0].update(step=step, output=output)
+        else:
+            self.failures.append({"step": step, "detail": None, "output": output, "status": "ran", "event": None,
+                                  "receipt": None})
 
     def record(self, step, passed, patch_id=None, detail=None, duration_ms=None, output="", status="ran",
                counted=True, cost_usd=None, signed=None, tokens=None, **more):
         """`signed`: the text a failure's signature is made of, where the output holds words that change from run to
         run. `tokens`: what a model run used (util.tokens_of). `more`: other fields of the step's event."""
         receipt = {"step": step, "status": status}
+        written = None
         if status in TRIED:
             receipt["result"] = "pass" if passed else "fail"
             fields = {"step": step, "status": status, "result": receipt["result"]}
@@ -73,7 +92,8 @@ class Run:
                 fields["tokens"] = tokens
             if not passed:
                 fields["signature"] = signature(step, signed or output or detail or "")
-            self.events.append(event(self.t.id, "step", **fields, **more))
+            written = event(self.t.id, "step", **fields, **more)
+            self.events.append(written)
         if detail:
             receipt["detail"] = detail
         # What a runner's log keeps of a step: `rail ci` writes no journal, so its receipts say what each step took,
@@ -84,8 +104,9 @@ class Run:
             if more.get(key):
                 receipt[key] = more[key]
         self.steps.append(receipt)
-        if status in TRIED and not passed and not self.failure:
-            self.failure = (step, output or detail or "")
+        if status in TRIED and not passed:
+            self.failures.append({"step": step, "detail": detail, "output": output or detail or "", "status": status,
+                                  "event": written, "receipt": receipt})
         return passed
 
     def not_run(self, *names):
@@ -100,7 +121,86 @@ class Run:
 
     @property
     def ok(self):
-        return self.failure is None
+        return not self.failures
+
+
+WATCHED = ("verify", "checks", "sensors", "product")  # the steps that check a change, and are to change nothing
+
+
+class Watch:
+    """A worktree's uncommitted paths, watched while the engine's own checks run in it (verify, the Check: lines,
+    the sensors, the product). A check is to change nothing. One that rewrites a tracked file leaves the worktree
+    dirty, and a dirty worktree reads as work in progress: a ticket that had just shipped was answered with the
+    build brief again. So each command's step names the files it left changed, and after the checks they are put
+    back: a tracked file as the commit has it, and, with `remove`, a file git does not track is removed. Only paths
+    that were not uncommitted when the watch began are touched, so nothing a worker wrote is. A setup command is
+    there to change the worktree: what it leaves is allowed (`allow`)."""
+
+    def __init__(self, cwd, remove=True):
+        self.top = gitx.out(["rev-parse", "--show-toplevel"], cwd)
+        self.remove = remove
+        self.before = set(self._now())
+        self.seen = set(self.before)
+
+    def _now(self):
+        return gitx.dirty(self.top, exclude=[".rail/journal"])
+
+    def _split(self, paths):
+        """(the tracked ones, the others)."""
+        if not paths:
+            return [], []
+        tracked = set(gitx.git(["ls-files", "--cached", "-z", "--", *gitx.literal(paths)], self.top).stdout.split("\0"))
+        return [p for p in paths if p in tracked], [p for p in paths if p not in tracked]
+
+    def since(self):
+        """What the command that just ended left changed, beyond what the commands before it had: (the tracked
+        files it rewrote or deleted, the files it left behind that git does not track)."""
+        new = sorted(p for p in self._now() if p not in self.seen)
+        self.seen.update(new)
+        return self._split(new)
+
+    def allow(self):
+        """What is uncommitted now stays: a setup command just ran."""
+        now = self._now()
+        self.before.update(now)
+        self.seen.update(now)
+
+    def said(self, tracked, left):
+        """What a step's detail says of the files its command left changed, or ""."""
+        # Not tested with a model run: an agent reads these words in the answer's steps.
+        return "; ".join(filter(None, [
+            f"rewrote tracked files, which Rail put back: {', '.join(tracked)}" if tracked else "",
+            f"left files behind, {'which Rail removed' if self.remove else 'which are still there'}: {', '.join(left)}"
+            if left else ""]))
+
+    def put_back(self):
+        """After the checks: the worktree as they found it."""
+        tracked, left = self._split(sorted(p for p in self._now() if p not in self.before))
+        for at in range(0, len(tracked), 200):
+            gitx.git(["checkout", "--quiet", "HEAD", "--", *gitx.literal(tracked[at:at + 200])], self.top, check=False)
+        for path in left if self.remove else []:
+            try:
+                os.remove(os.path.join(self.top, path))
+            except OSError:
+                pass
+
+
+def watched(run, step, more):
+    """After one of the engine's own commands ran in a watched worktree: what it left changed, as fields for the
+    step's event (in `more`) and as words for its receipt's detail ("" when it changed nothing). A setup's files
+    stay."""
+    watch = getattr(run, "watch", None)
+    if not watch:
+        return ""
+    if family(step) not in WATCHED:
+        watch.allow()
+        return ""
+    tracked, left = watch.since()
+    if tracked:
+        more["rewrote"] = tracked
+    if left:
+        more["left_behind"] = left
+    return watch.said(tracked, left)
 
 
 def reach_base(project, run, ref="HEAD"):
@@ -142,35 +242,54 @@ def keep_alive(project, t):
         project.append_events(t, [event(t.id, "saved", via="advance", files=0)], "still at work [skip ci]")
 
 
-def run_command(project, cwd, nn, step, command, run, patch_id=None, label=None, again=False):
+def run_command(project, cwd, nn, step, command, run, patch_id=None, label=None, again=False, part=None, first=None):
     """Run one configured command in `cwd` and record it. With `again`, a command that fails is run once more at
     once: when that passes, the step still fails, and a `flake` event and the brief say that it did both on the same
-    code. A race the change brought in looks exactly like a flake, so the second run proves nothing about the change."""
+    code. A race the change brought in looks exactly like a flake, so the second run proves nothing about the change.
+    `part`: the part of a project's verify the command is, which the step's event and its detail then name.
+
+    `first`: (command, environment) of a run that may stand for the command, which is how one run of a project's
+    tests serves its verify and its untested-line sensor (rail docs sensors). It runs first. When it passes, the
+    command has passed, with what that run printed. When it does not, the command itself runs and decides, as if
+    nothing had run before it; a failure is then not run once more for `again`, since two runs failed already."""
     keep_alive(project, run.t)
     env = {"RAIL_TICKET": nn, "RAIL_BASE": project.base_ref}
-    code, output, ms = run_shell(command, cwd, env, configmod.timeout(project.config, step))
+    code, output, ms, spent = 1, "", 0, 0
+    if first:
+        code, output, spent = run_shell(first[0], cwd, {**env, **first[1]}, configmod.timeout(project.config, step))
+        again = again and code == 0
+        keep_alive(project, run.t)
+    if code != 0:
+        code, output, ms = run_shell(command, cwd, env, configmod.timeout(project.config, step))
+    ms += spent
     missing = could_not_run(code)
     status = missing or ("timeout" if code is None else f"exit {code}")
+    label = label or part
     detail = (f"{label}: {status}" if code != 0 else label) if label else status
     shown = f"$ {command}\n{tail(output)}"
+    more = {"part": part} if part else {}
     if again and code != 0 and not missing:
         keep_alive(project, run.t)
         second, _, _ = run_shell(command, cwd, env, configmod.timeout(project.config, step))
         if second == 0:
             run.events.append(event(nn, "flake", step=step, command=command, patch_id=patch_id,
-                                    codes=["timeout" if code is None else code, 0]))
+                                    codes=["timeout" if code is None else code, 0], **more))
             shown += f"\n\n{flakes.TOLD}"
-    more = {}
+    changed = watched(run, step, more)
     if code == 0 and family(step) == "verify":
         # "It passed" is true of a run that collected no test: the runner's own count is read (rail docs languages).
         tests = counted.counts(output)
         if tests:
             more["tests"] = tests
         if counted.none_ran(tests):
-            return run.record(step, False, patch_id, "no test ran", ms, output=f"{shown}\n\n{counted.none_ran(tests)}",
-                              signed="no test ran", **more)
-    return run.record(step, code == 0, patch_id, detail, ms, output=shown,
-                      status="could_not_run" if missing else "ran", **more)
+            return run.record(step, False, patch_id, f"{part}: no test ran" if part else "no test ran", ms,
+                              output=f"{shown}\n\n{counted.none_ran(tests)}", signed="no test ran", **more)
+    passed = run.record(step, code == 0, patch_id, detail, ms, output=shown,
+                        status="could_not_run" if missing else "ran", **more)
+    if changed:
+        # In the receipt only: the event's detail names the command, which later readers match it by.
+        run.steps[-1]["detail"] = "; ".join(filter(None, [run.steps[-1].get("detail"), changed]))
+    return passed
 
 
 # --- claim -----------------------------------------------------------------------
@@ -538,12 +657,12 @@ def base_counts(project, t, ref, patch_id, run):
     already has its event, or something went wrong."""
     if any(e.get("event") == "base_counts" and e.get("patch_id") == patch_id for e in t.events):
         return None
-    fell = {}
+    fell, parts = {}, {}
     for e in run.events:
         if e.get("event") == "step" and e.get("result") == "pass" and isinstance(e.get("tests"), dict):
             before = counted.on_base(project, e["step"])
             if not before or e["tests"]["ran"] < before["ran"]:
-                fell[e["step"]] = before
+                fell[e["step"]], parts[e["step"]] = before, e.get("part")
     if not fell:
         return None
     keep_alive(project, t)
@@ -554,12 +673,10 @@ def base_counts(project, t, ref, patch_id, run):
         with scratch(project, base) as path:
             env = {"RAIL_TICKET": "", "RAIL_BASE": project.base_ref}
             for step in fell:
-                setup, verify, folder = project.config["commands"]["setup"], project.config["commands"]["verify"], ""
-                if step != "verify":
-                    p = layout.by_name.get(step.split(":", 1)[1])
-                    if not p or not p["verify"]:
-                        continue  # a project the base does not have
-                    setup, verify, folder = p["setup"], p["verify"], p["folder"] or ""
+                found = base_command(project, layout, step, parts[step])
+                if not found:
+                    continue  # a project the base does not have
+                setup, verify, folder = found
                 where = os.path.join(path, folder) if folder else path
                 if setup and (setup, where) not in set_up:
                     set_up.add((setup, where))
@@ -600,12 +717,38 @@ def _stop(run, step):
 
 
 def check(project, nn, ticket, ref, cwd, tier, run, patch_id, accepted=None, offer=False, again=False, drive=True):
-    """The checks ship and CI share, in order, stopping at the first failure.
+    """The checks ship and CI share (`_check`). Afterwards the worktree is as the checks found it (Watch), and the
+    folder is removed in which a sensor that ran the tests of a verify kept its report for the `sensors` step of the
+    same run."""
+    try:
+        return _check(project, nn, ticket, ref, cwd, tier, run, patch_id, accepted, offer, again, drive)
+    finally:
+        if run.watch:
+            run.watch.put_back()
+            run.watch = None
+        if run.kept:
+            shutil.rmtree(run.kept, ignore_errors=True)
+            run.kept = None
+
+
+def _check(project, nn, ticket, ref, cwd, tier, run, patch_id, accepted, offer, again, drive):
+    """The checks ship and CI share, in order. One run gives every failure it can (rail docs loop): the steps that do
+    not depend on each other all run, and each failure is in `run.failures` under its own step.
+
+    A failed step ends the checks only where the steps after it would say nothing true about the change: the ticket
+    itself (`ticket-lint`), an open ASSUMED row (`assumptions`), a file outside scope (`scope`), a dependency that
+    failed its lookup (`dependencies`: nothing may install it) and a project's setup (inside `verify`: nothing of
+    the project is installed). The product is started only when every step before it passed.
 
     Returns the tier the change needs (it may rise), or None when a check failed or, with `offer`, when an AUTO change
     over [size] cap is offered a split (a split_offered event, and no failure). Without `drive` the product is not
     started: the checks end after the sensors.
     """
+    before = len(run.failures)
+
+    def clean():
+        return len(run.failures) == before
+
     # The dependencies the change adds to a manifest are looked up before verify, which may install them (rail docs
     # kinds). A revert puts back what its ticket took out, which was there before. CI has looked them up already,
     # before its setup.
@@ -640,14 +783,14 @@ def check(project, nn, ticket, ref, cwd, tier, run, patch_id, accepted=None, off
                       output=f"These files are outside scope_paths ({', '.join(ticket.scope)}):\n" + "\n".join(outside)):
         return _stop(run, "scope")
 
+    # From here on a failed step does not end the checks: what follows does not depend on it.
     broken = rules.violations(project, ref, cwd)
     if not project.config["rules"] and not broken:   # the built-in rule runs with no rule in the config
         run.not_run("rules")
-    elif not run.record("rules", not broken, patch_id,
-                      f"{len(broken)} broken: {broken[0][0]['id']}" if broken else None,
-                      output="\n".join(f"{path} {what}. Rule {rule['id']}: {rule.get('fix', '')}"
-                                       for rule, path, what in broken)):
-        return _stop(run, "rules")
+    else:
+        run.record("rules", not broken, patch_id, f"{len(broken)} broken: {broken[0][0]['id']}" if broken else None,
+                   output="\n".join(f"{path} {what}. Rule {rule['id']}: {rule.get('fix', '')}"
+                                    for rule, path, what in broken))
 
     needed, kinds = raised_tier(project, changed)
     if rank(needed) > rank(tier):
@@ -659,18 +802,18 @@ def check(project, nn, ticket, ref, cwd, tier, run, patch_id, accepted=None, off
     migrations = [p for p in changed if match_any(project.config["migration_paths"], p)]
     if migrations:
         missing = [k for k in ("reversibility", "rollback") if not ticket.get(k)]
-        if not run.record("migration", not missing, patch_id, f"missing {', '.join(missing)}" if missing else None,
-                          output=f"This ticket changes migrations ({', '.join(migrations)}). Set {' and '.join(missing)}"
-                                 " in the front matter: expand then contract, write the down step, test the rollback."):
-            return _stop(run, "migration")
+        run.record("migration", not missing, patch_id, f"missing {', '.join(missing)}" if missing else None,
+                   output=f"This ticket changes migrations ({', '.join(migrations)}). Set {' and '.join(missing)}"
+                          " in the front matter: expand then contract, write the down step, test the rollback.")
 
     count, _ = rules.size(project, ref, cwd)
     cap = project.config["size"]["cap"] if tier == "AUTO" else None  # a PERSON change has no cap: a person reads it
     run.record("size", True, patch_id, f"size {count}/{cap}" if cap else f"size {count}")
     run.size = count
-    if cap is not None and count > cap and offer:
+    if cap is not None and count > cap and offer and clean():
         # Once per ticket: the agent may split the change, because a reviewer checks a small change better. No step
-        # failed, so it spends no attempt. Size raises no tier: a large change is reverted like a small one.
+        # failed, so it spends no attempt. Size raises no tier: a large change is reverted like a small one. A ship
+        # that has a failure already is not offered the split: the offer waits for a ship that has none this far.
         run.events.append(event(nn, "split_offered", patch_id=patch_id, size=count, cap=cap))
         return _stop(run, "size")
 
@@ -678,79 +821,184 @@ def check(project, nn, ticket, ref, cwd, tier, run, patch_id, accepted=None, off
         run.not_run("doc-lint")
     else:
         problems = doclint.lint(project, ref)
-        if not run.record("doc-lint", not problems, patch_id, f"{len(problems)} problems" if problems else None,
-                          output="ARCHITECTURE.md:\n" + "\n".join(f"- {p}" for p in problems)):
-            return _stop(run, "doc-lint")
+        run.record("doc-lint", not problems, patch_id, f"{len(problems)} problems" if problems else None,
+                   output="ARCHITECTURE.md:\n" + "\n".join(f"- {p}" for p in problems))
 
+    # A dependency that failed its lookup is installed by nothing: every step below runs the project's commands.
     if run.new_dependencies and not looked_up and not newdeps.step(project, run, patch_id, run.new_dependencies):
         return _stop(run, "dependencies")
 
-    if not verify(project, nn, ref, cwd, changed, run, patch_id, again):
-        return _stop(run, "verify")
+    # From here on the project's own commands run in the worktree, and each is to leave it as it found it.
+    run.watch = Watch(cwd)
+    if verify(project, nn, ref, cwd, changed, run, patch_id, again) is None:
+        return _stop(run, "verify")  # a project's setup failed: no command of the change says anything true
 
     if ticket.get("kind") == "revert":
         # No Check: lines: the change is compared with the reverse of the reverted ticket's change.
         from . import revert
         passed, detail, output = revert.check(project, run.t, project.tickets(), patch_id, ref)
-        if not run.record("checks", passed, patch_id, detail, output=output):
-            return _stop(run, "checks")
+        run.record("checks", passed, patch_id, detail, output=output)
     for command in ticket.checks():
-        if not run_command(project, cwd, nn, "checks", command, run, patch_id, label=command, again=again):
-            return _stop(run, "checks")
-    # After verify and the Done Contract, so that they speak first.
+        run_command(project, cwd, nn, "checks", command, run, patch_id, label=command, again=again)
+    # After verify and the Done Contract, so that they speak first, and whether those passed or not.
     from . import product, sensors
-    if not sensors.step(project, nn, ref, cwd, run, patch_id, changed):
-        return _stop(run, "sensors")
-    # Last: starting the product and driving it is the dearest check, so everything cheaper has passed.
-    if drive and not product.step(project, nn, ref, cwd, run, patch_id, changed):
-        return None
-    return tier
+    sensors.step(project, nn, ref, cwd, run, patch_id, changed)
+    # Last: starting the product and driving it is the dearest check, so it waits until everything cheaper has
+    # passed. A product built from code that fails `verify` would mostly fail for the reason `verify` named.
+    if drive and clean():
+        at = len(run.steps)
+        product.step(project, nn, ref, cwd, run, patch_id, changed)
+        # What the product, its seed or a driving check left changed is said at the last step of the product's.
+        more = {}
+        said = watched(run, "product", more)
+        last = next((s for s in reversed(run.steps[at:]) if s.get("status") in TRIED), None)
+        if said and last:
+            last["detail"] = "; ".join(filter(None, [last.get("detail"), said]))
+            next(e for e in reversed(run.events) if e.get("event") == "step"
+                 and family(e.get("step")) == "product").update(more)
+    elif drive:
+        run.not_run("product")
+    return tier if clean() else None
 
 
-def verify(project, nn, ref, cwd, changed, run, patch_id=None, again=False):
-    """Each project the change reaches runs its own verify, in its folder, as a step of its own (`verify:NAME`),
-    after its setup where this checkout has not set it up. Then [commands] verify, which holds what belongs to the
-    whole repository. False at the first that fails; what was left is recorded as not run."""
+def verify_commands(p):
+    """What a project's verify runs, as [(the part's name or None, the command)]: each part of its profile's verify,
+    or the one command an entry of [[projects]] put in their place."""
+    if p["parts"]:
+        return [(part["name"], part["run"]) for part in p["parts"]]
+    return [(None, p["verify"])] if p["verify"] else []
+
+
+def verify(project, nn, ref, cwd, changed, run, patch_id=None, again=False, serve=True):
+    """Each project the change reaches runs its own verify, in its folder, after its setup where this checkout has
+    not set it up: every part of a profile's verify as an event of its own at the step `verify:NAME`, which names
+    the part, and a project's own command as one event. Then [commands] verify, which holds what belongs to the
+    whole repository. A part that fails ends nothing: the other parts, the other projects and [commands] verify
+    still run, so one ship names each of them that fails. A setup that fails ends everything, since nothing of the
+    project is installed. Returns True when every command passed, False when one failed, and None when a setup
+    failed; what was left is then recorded as not run.
+
+    One run of a project's tests serves its verify and its untested-line sensor (rail docs sensors): where that
+    sensor is due for the change, its command runs first as the `tests` part, with `--tests`, and keeps its report
+    in `run.kept` for the `sensors` step. Without `serve` each part runs as it is: the caller runs no sensors."""
+    from . import sensors
     whole = project.config["commands"]["verify"]
     mine = reached(project, ref, changed)
+    passed = True
     for n, p in enumerate(mine):
         rest = [f"verify:{q['name']}" for q in mine[n + 1:] if q["verify"]] + (["verify"] if whole else [])
         if not setup_projects(project, nn, cwd, [p], run):
             run.not_run(*([f"verify:{p['name']}"] if p["verify"] else []), *rest)
-            return False
-        if p["verify"] and not run_command(project, folder_of(cwd, p), nn, f"verify:{p['name']}", p["verify"], run,
-                                           patch_id, again=again):
-            run.not_run(*rest)
-            return False
+            return None
+        kinds = {part["name"]: part["part"] for part in p["parts"]}
+        for part, command in verify_commands(p):
+            first = None
+            sensor = sensors.serving(project, changed, p) if serve and kinds.get(part) == "tests" else None
+            if sensor:
+                run.kept = run.kept or tempfile.mkdtemp(prefix="rail-kept-")
+                first = (f"{sensor['command']} --tests", {"RAIL_KEPT": run.kept})
+            if not run_command(project, folder_of(cwd, p), nn, f"verify:{p['name']}", command, run, patch_id,
+                               again=again, part=part, first=first):
+                passed = False
+                if kinds.get(part, "tests") == "tests":  # its tests, or the one command an entry gave it
+                    run.tests_failed.add(p["name"])
     if whole:
-        return run_command(project, cwd, nn, "verify", whole, run, patch_id, again=again)
-    if not any(p["verify"] for p in mine):
+        passed = run_command(project, cwd, nn, "verify", whole, run, patch_id, again=again) and passed
+    elif not any(p["verify"] for p in mine):
         run.not_run("verify")
-    return True
+    return passed
 
 
-def base_fails_verify(project, step="verify"):
-    """Run the verify that failed once more on the base branch, in a scratch worktree: [commands] verify, or the
-    verify of the project a step `verify:NAME` names, as the base has that project. Returns its output when it
-    fails there too. A project the base does not have cannot fail there."""
-    setup, verify, folder = project.config["commands"]["setup"], project.config["commands"]["verify"], ""
-    if step != "verify":
-        p = project.layout(project.base_ref).by_name.get(step.split(":", 1)[1])
-        if not p or not p["verify"]:
-            return None
-        setup, verify, folder = p["setup"], p["verify"], p["folder"] or ""
+def base_command(project, layout, step, part=None):
+    """(setup, command, folder) of a verify step as the base branch has it: [commands] verify for the step `verify`,
+    and for a step `verify:NAME` the command of the part its event names, or the project's own command. None for a
+    project or a part the base does not have."""
+    if step == "verify":
+        commands = project.config["commands"]
+        return (commands["setup"], commands["verify"], "") if commands["verify"] else None
+    p = layout.by_name.get(step.split(":", 1)[1])
+    command = dict(verify_commands(p)).get(part) if p else None
+    return (p["setup"], command, p["folder"] or "") if command else None
+
+
+def base_fails_verify(project, failed):
+    """Run each verify command that failed once more on the base branch, all in one scratch worktree, each after the
+    setup it needs. `failed` is [(step, part or None)], as the failed events name them. Returns {(step, part): its
+    output} for each that fails there too. A project or a part the base does not have cannot fail there."""
+    layout = project.layout(project.base_ref)
+    todo = [(key, found) for key in failed if (found := base_command(project, layout, *key))]
+    red = {}
+    if not todo:
+        return red
     with scratch(project, gitx.rev(project.base_ref, project.root)) as path:
-        where = os.path.join(path, folder) if folder else path
-        env = {"RAIL_TICKET": "", "RAIL_BASE": project.base_ref}
-        if setup:
-            run_shell(setup, where, env, configmod.timeout(project.config, "setup"))
-        code, output, _ = run_shell(verify, where, env, configmod.timeout(project.config, "verify"))
-        # verify that can't start on the base proves nothing about the base: the ticket's own failure stands
-        if code == 0 and counted.none_ran(counted.counts(output)):
-            return f"{tail(output)}\n\n{counted.none_ran(counted.counts(output))}"  # no test runs there either
-        if code is None or code == 0 or could_not_run(code):  # None: it timed out, which proves nothing either
-            return None
-        return tail(output) or f"verify exits {code} on the base branch and prints nothing."
+        env, set_up = {"RAIL_TICKET": "", "RAIL_BASE": project.base_ref}, set()
+        for key, (setup, command, folder) in todo:
+            where = os.path.join(path, folder) if folder else path
+            if setup and (setup, where) not in set_up:
+                set_up.add((setup, where))
+                run_shell(setup, where, env, configmod.timeout(project.config, "setup"))
+            code, output, _ = run_shell(command, where, env, configmod.timeout(project.config, "verify"))
+            # verify that can't start on the base proves nothing about the base: the ticket's own failure stands
+            if code == 0 and counted.none_ran(counted.counts(output)):
+                red[key] = f"{tail(output)}\n\n{counted.none_ran(counted.counts(output))}"  # no test runs there either
+            elif not (code is None or code == 0 or could_not_run(code)):  # None: it timed out, which proves nothing either
+                red[key] = tail(output) or f"verify exits {code} on the base branch and prints nothing."
+    return red
+
+
+def not_the_change(project, run, note=True):
+    """After a ship's checks failed: mark each failure that may not be the change's, so that it is no attempt (rail
+    docs retries). Each failure gets `why`: None for one of the change's own, or what else it is.
+
+    - A command the shell could not start checked nothing: the machine's lack.
+    - With a declared tool out of reach, a failed `verify`, `Check:` line, sensor or product step may have failed for
+      that alone. The base branch is not tried then: it would fail the same way.
+    - A `verify` command that fails on the base branch too is a red base, which spends no budget: two tickets that
+      each pass can break the base together. A verify that could not start is never taken for a red base. A product
+      that does not start is held against the base in the same way; a surface's failed check is the ticket's own.
+
+    With `note`, a red base is noted in the local cache, where `rail next` reads it and opens the ticket that fixes
+    the base."""
+    failed = [x for x in run.failures if x.get("event")]
+    for x in failed:
+        x["why"] = None
+        if x["status"] == "could_not_run":
+            x["event"]["counted"], x["why"] = False, "the machine could not start it"
+    work = [x for x in failed if not x["why"] and family(x["step"]) in ("verify", "checks", "sensors", "product")]
+    down = tools.down(project) if work else None
+    if down:
+        for x in work:
+            x["event"]["counted"], x["event"]["tools_down"] = False, down
+            x["why"] = f"a tool the project declares is out of reach ({tools.down_said(down)})"
+        work[-1]["output"] += (f"\n\nA tool the project declares is out of reach ({tools.down_said(down)})."
+                               f" {tools.DOWN_HELP}")
+        return
+    verifies = [x for x in work if family(x["step"]) == "verify"]
+    red = base_fails_verify(project, [(x["step"], x["event"].get("part")) for x in verifies]) if verifies else {}
+    if any(x["step"] == "product" and x["event"].get("detail") != "stop failed" for x in work):
+        from . import product
+        red["product", None] = product.base_fails(project)
+    hit = [x for x in work if red.get((x["step"], x["event"].get("part")))]
+    # On a red base a `Check:` line or a sensor may fail for the base's reason alone, so neither is an attempt.
+    beside = [x for x in work if x not in hit and family(x["step"]) in ("checks", "sensors")] if hit else []
+    alone = len(hit) + len(beside) == len(failed)
+    for x in hit:
+        x["event"]["counted"], x["event"]["detail"], x["receipt"]["detail"] = False, "red base", "red base"
+        x["detail"], x["why"] = "red base", "it fails on the base branch too"
+        part = x["event"].get("part")
+        what = "the product does not start on the base branch either" if x["step"] == "product" else \
+            f"{x['step']}{f' ({part})' if part else ''} fails on the base branch too"
+        # With a failure of the change's own beside it, the ship still counts, and that one is the worker's to mend.
+        x["output"] = (f"{what}, so this attempt doesn't count. rail next opens one ticket that fixes the base; this"
+                       " ticket's ship waits until it merges." if alone else
+                       f"{what}, so it is not this change's to fix: rail next opens one ticket that fixes the base.")
+    for x in beside:
+        x["event"]["counted"], x["why"] = False, "verify fails on the base branch too"
+        x["output"] += "\n\nverify fails on the base branch too, so this may be the base's failure: it doesn't count."
+    if hit and note:
+        project.cache_write("red-base", "base", gitx.rev(project.base_ref, project.root))
+        project.cache_write("red-base", "output", red[hit[0]["step"], hit[0]["event"].get("part")])
+        project.cache_write("red-base", "step", hit[0]["step"])
 
 
 def stamp(run, start=0):
@@ -810,40 +1058,8 @@ def _ship(project, f, run):
     text = gitx.read_blobs([f"{ref}:{ticket_path(t.id)}"], project.root)[f"{ref}:{ticket_path(t.id)}"]
     tier = check(project, t.id, Ticket(text or ""), ref, wt, f.recorded_tier or f.tier, run, patch_id, accepted=f.accepted,
                  offer=not t.last("split_offered"), again=True)
-    last = run.events[-1] if run.events and run.events[-1].get("event") == "step" else {}
-    if tier is None and run.failure and last.get("result") == "fail":
-        # A failure that may be the machine's costs no attempt; the second in a row waits for a person (TOOL_DOWN).
-        if last.get("status") == "could_not_run":
-            last["counted"] = False  # the shell could not start the command: nothing was checked
-        elif family(run.failure[0]) in ("verify", "checks", "sensors", "product"):
-            down = tools.down(project)
-            if down:  # a declared tool is out of reach: the check may have failed for that alone
-                last["counted"], last["tools_down"] = False, down
-                run.failure = (run.failure[0], f"{run.failure[1]}\n\nA tool the project declares is out of reach"
-                                               f" ({tools.down_said(down)}). {tools.DOWN_HELP}")
-    failed = run.failure[0] if run.failure else ""
-    on_base = family(failed) == "verify" or (failed == "product" and last.get("detail") != "stop failed")
-    if tier is None and on_base and last.get("status") != "could_not_run" and not last.get("tools_down"):
-        # A red base spends no budget: two tickets that each pass can break main together. A verify that could
-        # not start is the machine's lack, not the base's: it is never taken for a red base. A product that does
-        # not start is held against the base in the same way; a surface's failed check is the ticket's own.
-        if failed == "product":
-            from . import product
-            red = product.base_fails(project)
-        else:
-            red = base_fails_verify(project, failed)
-        if red:
-            run.events[-1]["counted"] = False
-            run.events[-1]["detail"] = "red base"
-            [s for s in run.steps if s["step"] == failed][-1]["detail"] = "red base"
-            project.cache_write("red-base", "base", gitx.rev(project.base_ref, project.root))
-            project.cache_write("red-base", "output", red)
-            project.cache_write("red-base", "step", failed)
-            what = "the product does not start on the base branch either" if failed == "product" else \
-                f"{failed} fails on the base branch too"
-            run.failure = (failed, f"{what}, so this attempt doesn't count. rail next"
-                                   " opens one ticket that fixes the base; this ticket's ship waits until it merges.")
     if tier is None:
+        not_the_change(project, run)
         return run
     # Every check passed and no file changed: the checks passed before the ticket too, so there is nothing to ship
     # or merge.
@@ -877,48 +1093,53 @@ def precheck(project, f):
     """The ship's checks on a ticket's committed work, for `rail work`, which runs them after its worker stops. It
     leaves out the rebase, the split offer, the second run that names a flake, the product and the triage, and it
     writes no event, so it is no attempt: the ship's own run is the one that counts. The fix step runs first, as in
-    a ship, and its commit may be pushed by a save before the ship: [skip ci]. Returns (the step that failed or None,
-    its output, why the failure is not the worker's to mend or None, the files the fix step changed, the failed
-    step's detail)."""
+    a ship, and its commit may be pushed by a save before the ship: [skip ci]. Returns (the failures that are the
+    worker's to mend, each {step, detail, output}; why the checks failed when none of the failures is the worker's
+    to mend, or None; the files the fix step changed; every failure, in order)."""
     t, ref = f.t, f.t.ref
     run = Run(project, t)
     project.use_trees(ref)
     install_tools(project, ref, run)
     fixed = fix(project, t, run, f"{t.id}: formatter and safe fixes [skip ci]")
-    if not run.failure:
+    if not run.failures:
         text = gitx.read_blobs([f"{ref}:{ticket_path(t.id)}"], project.root)[f"{ref}:{ticket_path(t.id)}"]
         check(project, t.id, Ticket(text or ""), ref, t.worktree, f.tier, run, project.patch_id(ref),
               accepted=f.accepted, drive=False)
-    if not run.failure:
-        return None, "", None, fixed, ""
-    step, output = run.failure
-    failed = [s for s in run.steps if s.get("result") == "fail"][-1]
-    detail = failed.get("detail") or ""
+    if not run.failures:
+        return [], None, fixed, []
     # What a ship does not count as an attempt is not the worker's to mend either.
-    if failed["status"] == "could_not_run":
-        return step, output, "the machine could not start it", fixed, detail
-    if family(step) in ("verify", "checks", "sensors"):
-        down = tools.down(project)
-        if down:
-            return step, output, f"a tool the project declares is out of reach ({tools.down_said(down)})", fixed, detail
-    if family(step) == "verify" and base_fails_verify(project, step):
-        return step, output, "it fails on the base branch too", fixed, detail
-    return step, output, None, fixed, detail
+    not_the_change(project, run, note=False)
+    mine = [x for x in run.failures if not x.get("why")]
+    return mine, (None if mine else run.failures[0].get("why")), fixed, run.failures
 
 
 def ship_failed_brief(t, run):
+    """What `rail advance` answers after a failed ship: every failure with its output."""
+    from . import sensors
+    failed = run.failures
     step, output = run.failure
-    unrun = [s for s in run.steps if s.get("status") == "could_not_run"]
+    unrun = [x for x in failed if x["status"] == "could_not_run"]
+    tried = next((said for x in failed if (said := tried_help(x["step"], ticket_path(t.id)))), "")
+    fixed = run.fixed
+    if len(failed) > 1:
+        # Not tested with a model run: the wording for a ship with more than one failure.
+        told = "".join(f"\n{said}" for said in dict.fromkeys(
+            not_run_help(x.get("detail")) for x in unrun
+            if sensors.HELP not in x["output"] and sensors.UNREAD not in x["output"]))
+        counts = any(x["event"].get("counted", True) for x in failed if x.get("event"))
+        # NOT_COUNTED is the sentence for commands that could not start. A red base says of itself that it does not
+        # count, under its own step.
+        return (f"Ship of ticket {t.id} failed, with {len(failed)} failures. Each is below, under the step that failed.\n\n"
+                f"{failures_said(failed)}\n\nFix each of them in the worktree, then run: rail advance {t.id}"
+                + told + (f"\n{NOT_COUNTED}" if len(unrun) == len(failed) else "")
+                + (f"\n{tried}" if tried and counts else "") + (f"\n{fixed_said(fixed)}" if fixed else ""))
     if unrun:
-        from . import sensors
         said = sensors.HELP in output or sensors.UNREAD in output  # a sensor that crashed says so itself
         told = "" if said else f"\n\n{not_run_help(unrun[-1].get('detail'))}"
         return (f"Ship of ticket {t.id} could not run '{step}'.\n{output}{told} Then run: rail advance {t.id}\n"
                 f"{NOT_COUNTED}")
     if any(e.get("tools_down") for e in run.events):
         return f"Ship of ticket {t.id} failed at '{step}'.\n{output}\n\nThen run: rail advance {t.id}"
-    tried = tried_help(step, ticket_path(t.id))
-    fixed = run.fixed
     return (f"Ship of ticket {t.id} failed at '{step}'.\n{output}\n\nFix it in the worktree, then run: rail advance {t.id}"
             + (f"\n{tried}" if tried else "") + (f"\n{fixed_said(fixed)}" if fixed else ""))
 
@@ -953,6 +1174,13 @@ def last_ship(t):
                         and e.get("event") in ("step", "tier_raised")]
 
 
+def step_name(e):
+    """How a table names a step's event: a `Check:` line by its command, a part of a project's verify with the part."""
+    if e.get("step") == "checks":
+        return f"check: {e.get('detail')}"
+    return f"{e.get('step')} ({e['part']})" if e.get("part") else e.get("step")
+
+
 def earlier_ships(t):
     """(how many ships ran before the ticket's last passing one, {step: how many times it failed in them})."""
     mark = next((e.get("ship") for e in reversed(t.events) if e.get("event") == "shipped"), None)
@@ -962,7 +1190,7 @@ def earlier_ships(t):
             continue
         ships.add(e["ship"])
         if e.get("result") == "fail":
-            name = f"check: {e.get('detail')}" if e.get("step") == "checks" else e.get("step")
+            name = step_name(e)
             failed[name] = failed.get(name, 0) + 1
     return len(ships), failed
 
@@ -1031,10 +1259,13 @@ def describe(project, t, ticket, tier, evidence=None):
     for e in reversed(run_events):
         if e.get("event") != "step":
             continue
-        name = f"check: {e.get('detail')}" if e.get("step") == "checks" else e.get("step")
+        name = step_name(e)
         said = "could not run" if e.get("status") == "could_not_run" else f"{e.get('status')}, {e.get('result')}"
         if (e.get("step") or "").startswith("product:") and e.get("detail"):
             said += f": {e['detail']}"  # what the surface's driving check left as evidence
+        if e.get("rewrote") or e.get("left_behind"):
+            # A fault of the project's check, which a person should see: a check is to change no file.
+            said += f"; changed files, which Rail put back: {', '.join([*e.get('rewrote', []), *e.get('left_behind', [])])}"
         rows.append(f"| {name} | {said} |")
     from . import readthese
     from .review import Ledger, load_doc, needs_review

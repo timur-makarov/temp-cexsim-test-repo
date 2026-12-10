@@ -45,6 +45,18 @@ UNREAD = ("Nothing was checked: the sensor's command ended with the exit code it
           " change broke what the tool reads, fix that. Otherwise the sensor is the project's to repair: [[sensors]]"
           " in .rail/config.toml and the files under .rail/sensors/ are a person's to change: open a ticket for it"
           " with rail add, and do not change this ticket's work to get past the sensor.")
+# The exit code with which a sensor that runs the project's tests (`runs_tests`) says that they failed in its own
+# run (engine/sensors/untested.py). That is a failure of the tests and counts as one: recorded as a step that
+# could not run it spent no attempt, so a test that fails now and then sent the same brief ship after ship.
+TESTS_FAILED = 3
+# Not tested with a model run.
+TESTS_HELP = ("The project's tests failed when this sensor ran them with coverage on, so no line was measured. The"
+              " command it ran and what the tests printed are above. `verify` runs the same tests without coverage:"
+              " where it passed in this ship, a test gives another result from one run to the next, or fails only"
+              " while it is measured. Run the command yourself more than once and find the test. If the test, or the"
+              " code it runs, is this change's, make it give the same result every time; don't add a retry, a sleep or"
+              " a skip. If it is an old test that this change does not touch, it is not this ticket's to mend: open a"
+              " ticket for it with rail add, naming the test and what it printed.")
 
 
 def added_lines(project, ref, cwd):
@@ -230,6 +242,12 @@ def due(project, changed):
                    for p in changed)]
 
 
+def serving(project, changed, p):
+    """The sensor whose run of the tests may stand for the `tests` part of this project's verify, or None: one of
+    the project's that says `runs_tests` and is due for the change. Its command takes `--tests` (rail docs sensors)."""
+    return next((s for s in due(project, changed) if s.get("runs_tests") and s.get("project") == p["name"]), None)
+
+
 def untracked(project, cwd):
     """{path: {line number: False}} for the files of a worktree that git does not track yet and does not ignore: a
     change that is not committed has them, and every line of one is new."""
@@ -244,36 +262,74 @@ def untracked(project, cwd):
     return found
 
 
-def check(project, nn, ref, cwd, changed, loose=False):
+def check(project, nn, ref, cwd, changed, loose=False, failed_tests=(), reports=None, watch=None):
+    """`_check`, and with `watch` (steps.Watch) what each sensor's command left changed in the worktree: `changed`,
+    [(sensor id, the tracked files it rewrote, the files it left behind)], and `changed_said`, the words for the
+    step's detail."""
+    changes = []
+    found = _check(project, nn, ref, cwd, changed, loose, failed_tests, reports, watch, changes)
+    if found is not None and changes:
+        found["changed"] = changes
+        found["changed_said"] = "; ".join(f"{name} {watch.said(tracked, left)}" for name, tracked, left in changes)
+    return found
+
+
+def _check(project, nn, ref, cwd, changed, loose, failed_tests, reports, watch, changes):
     """Runs the sensors the change touches and keeps what fails it. Returns None with no sensor due, else a dict:
     `passed`; `detail` and `output` when it did not; `status` ("could_not_run" when a tool did not start or crashed);
-    `ms`; `excused`, what a SENSOR(NN) comment answered. With `loose` the change is the worktree as it stands, files
-    git does not track yet included, and `ref` is None."""
+    `ms`; `excused`, what a SENSOR(NN) comment answered. Every sensor runs, whatever another did: one that checked
+    nothing is named in `detail` and `output` beside the violations of the others. With `loose` the change is the
+    worktree as it stands, files git does not track yet included, and `ref` is None. `failed_tests`: the projects
+    whose tests failed in this run of the checks. A sensor that runs a project's tests (`runs_tests`) is left out
+    for such a project and named in the step's detail: it measures what the tests ran, and tests that fail measure
+    nothing. It is left out too where the project's [[projects]] entry replaces verify and names no `tests`: the
+    profile's test command may run tests that the project's own verify leaves out. Where the entry names them, the
+    sensor's command gets that command as RAIL_TESTS and runs it in the profile's place.
+    `reports`: the folder where a sensor that ran as the `tests` part of a verify kept what it has to report."""
     sensors = due(project, changed)
     if not sensors:
         return None
-    added, kept, excused, ms_all, ran = None, [], [], 0, []
+    added, kept, excused, ms_all, ran, broken, left = None, [], [], 0, [], [], {}
     with base_files(project) as env:
         for sensor in sensors:
+            if sensor.get("runs_tests") and sensor.get("project") in failed_tests:
+                left.setdefault("the tests failed", []).append(sensor["id"])
+                continue
+            if sensor.get("runs_tests") and sensor.get("own_tests") == "":
+                left.setdefault(f"the [[projects]] entry of {sensor['project']} names no tests", []).append(sensor["id"])
+                continue
             # A profile's sensor runs in its project's folder, and names files from there.
             folder = sensor.get("folder") or ""
             there = os.path.join(cwd, folder) if folder else cwd
             if not os.path.isdir(there):
                 continue  # the change removes the project
-            env_all = dict(env, RAIL_TICKET=nn, RAIL_BASE=project.base_ref, RAIL_ENGINE=ENGINE)
+            env_all = dict(env, RAIL_TICKET=nn, RAIL_BASE=project.base_ref, RAIL_ENGINE=ENGINE,
+                           **({"RAIL_KEPT": reports} if reports else {}),
+                           **({"RAIL_TESTS": sensor["own_tests"]} if sensor.get("own_tests") else {}))
             code, output, ms = run_shell(sensor["command"], there, env_all, configmod.timeout(project.config, "sensors"))
             ms_all += ms
             ran.append({"id": sensor["id"], **({"folder": folder} if folder else {}), "ms": ms})
+            if watch:  # a sensor that runs the project's tests runs code that may write into the worktree
+                tracked, behind = watch.since()
+                if tracked or behind:
+                    changes.append((sensor["id"], tracked, behind))
             if code in (sensor.get("ok_exit") or [0]):
                 continue
             shown = f"$ {sensor['command']}\n{tail(ANSI.sub('', output))}"
+            # A sensor that checked nothing ends neither the step nor the ship: the others still run, so that one
+            # ship names every sensor that could not run and every violation of those that could.
             if code is None:
-                return {"passed": False, "detail": f"{sensor['id']}: timeout", "output": shown, "ms": ms_all, "ran": ran}
+                broken.append({"detail": f"{sensor['id']}: timeout", "output": shown, "ran": True})
+                continue
+            if sensor.get("runs_tests") and code == TESTS_FAILED:
+                broken.append({"detail": f"{sensor['id']}: the tests failed with coverage on",
+                               "output": f"{shown}\n\n{TESTS_HELP}", "ran": True})
+                continue
             if code not in (sensor.get("violations_exit") or [1]):
                 missing = could_not_run(code)
                 detail = f"{sensor['id']}: {missing or f'exit {code}, which the sensor does not declare'}"
-                return {"passed": False, "detail": detail, "ms": ms_all, "ran": ran, "status": "could_not_run",
-                        "output": shown if missing else f"{shown}\n\n{HELP}"}
+                broken.append({"detail": detail, "output": shown if missing else f"{shown}\n\n{HELP}"})
+                continue
             if added is None:
                 added = added_lines(project, ref, cwd)
                 if loose:
@@ -283,14 +339,16 @@ def check(project, nn, ref, cwd, changed, loose=False):
             if not found:
                 # The exit code of violations and not one line that names a file: many tools exit 1 for a bad
                 # setting or a crash too, and that must not read as clean.
-                return {"passed": False, "detail": f"{sensor['id']}: exit {code} and no line of the form path:line: message",
-                        "ms": ms_all, "ran": ran, "status": "could_not_run", "output": f"{shown}\n\n{UNREAD}"}
+                broken.append({"detail": f"{sensor['id']}: exit {code} and no line of the form path:line: message",
+                               "output": f"{shown}\n\n{UNREAD}"})
+                continue
             if sensor.get("compare") == "base":
                 base, ms = at_base(project, sensor, ref, cwd, env_all)
                 ms_all += ms
                 if base is None:
-                    return {"passed": False, "detail": f"{sensor['id']}: its command failed on the base branch",
-                            "ms": ms_all, "ran": ran, "status": "could_not_run", "output": f"{shown}\n\n{HELP}"}
+                    broken.append({"detail": f"{sensor['id']}: its command failed on the base branch",
+                                   "output": f"{shown}\n\n{HELP}"})
+                    continue
                 found = beyond(found, base)
             # A workspace's root and its member may both report a line: once is enough.
             kept += [(sensor, v) for v in new(project, found, None if sensor.get("compare") else added, cwd, held,
@@ -298,8 +356,17 @@ def check(project, nn, ref, cwd, changed, loose=False):
                      if (sensor["id"], v) not in [(s["id"], seen) for s, seen in kept]]
             excused += [{"sensor": sensor["id"], "path": path, "line": start, "message": message, "marker_line": at,
                          "marker": text} for path, start, end, message, at, text in held]
+    unchecked = {"detail": "; ".join(b["detail"] for b in broken), "output": "\n\n".join(b["output"] for b in broken)}
+    if not kept and broken:
+        # Nothing was checked by these, and the others found nothing. A sensor that ran out of time, or whose run
+        # of the tests failed, counts as a failure of the change; one that could not start or crashed is the
+        # machine's or the sensor's own.
+        status = {} if any(b.get("ran") for b in broken) else {"status": "could_not_run"}
+        return {"passed": False, **unchecked, "ms": ms_all, "ran": ran, "excused": excused, **status}
     if not kept:
-        return {"passed": True, "ms": ms_all, "ran": ran, "excused": excused}
+        said = {"detail": "; ".join(f"left out, since {why}: {', '.join(dict.fromkeys(ids))}"
+                                    for why, ids in left.items())} if left else {}
+        return {"passed": True, "ms": ms_all, "ran": ran, "excused": excused, **said}
     ids = list(dict.fromkeys(sensor["id"] for sensor, _ in kept))
     lines = [f"{path}:{start}{'' if end == start else f'-{end}'}: {message}. Sensor {sensor['id']}"
              + (f": {sensor['fix']}" if sensor.get("fix") else "") for sensor, (path, start, end, message) in kept]
@@ -311,13 +378,15 @@ def check(project, nn, ref, cwd, changed, loose=False):
                  f" or the one directly above it: SENSOR({nn}): the reason. The comment has to pass the project's own"
                  f" lint as any line does. A run that did not write the change judges the reason before the review, and"
                  f" a reason that does not hold comes back to you.")
-    return {"passed": False, "detail": f"{len(kept)} violations: {', '.join(ids)}", "output": "\n".join(lines),
-            "ms": ms_all, "ran": ran, "excused": excused}
+    detail, output = f"{len(kept)} violations: {', '.join(ids)}", "\n".join(lines)
+    if broken:  # the violations are the change's, so the step ran and failed; what could not run is said beside them
+        detail, output = f"{detail}; {unchecked['detail']}", f"{output}\n\n{unchecked['output']}"
+    return {"passed": False, "detail": detail, "output": output, "ms": ms_all, "ran": ran, "excused": excused}
 
 
 def step(project, nn, ref, cwd, run, patch_id, changed):
     """The `sensors` step, last at ship and in CI. Returns whether it passed."""
-    found = check(project, nn, ref, cwd, changed)
+    found = check(project, nn, ref, cwd, changed, failed_tests=run.tests_failed, reports=run.kept, watch=run.watch)
     if found is None:
         run.not_run("sensors")  # no receipt at all in a project with no sensor
         return True
@@ -327,8 +396,16 @@ def step(project, nn, ref, cwd, run, patch_id, changed):
     more["sensors"] = found["ran"]
     if found.get("status"):
         more["status"] = found["status"]
-    return run.record("sensors", found["passed"], patch_id, found.get("detail"), found["ms"],
-                      **({"output": found["output"]} if found.get("output") else {}), **more)
+    # The files a sensor's command left changed in the worktree: kept with the event, and named in the receipt.
+    for key, at in (("rewrote", 1), ("left_behind", 2)):
+        paths = sorted({path for change in found.get("changed") or [] for path in change[at]})
+        if paths:
+            more[key] = paths
+    passed = run.record("sensors", found["passed"], patch_id, found.get("detail"), found["ms"],
+                        **({"output": found["output"]} if found.get("output") else {}), **more)
+    if found.get("changed"):
+        run.steps[-1]["detail"] = "; ".join(filter(None, [run.steps[-1].get("detail"), found["changed_said"]]))
+    return passed
 
 
 def markers(project, ref, cwd=None):

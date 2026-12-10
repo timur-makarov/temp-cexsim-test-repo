@@ -235,7 +235,9 @@ def step(project, nn, ref, cwd, run, patch_id, changed):
                           status="could_not_run" if missing else "ran"):
             run.not_run(*[f"product:{s['name']}" for s in mine])
             return False
-        for n, surface in enumerate(mine):
+        for surface in mine:
+            # Each surface is driven, whatever the one before it did: the product is up, and one ship names every
+            # surface whose check fails.
             name = f"product:{surface['name']}"
             folder = os.path.join(root, surface["name"])
             code, output, ms = drive(project, cwd, nn, surface, folder)
@@ -243,11 +245,8 @@ def step(project, nn, ref, cwd, run, patch_id, changed):
             missing = could_not_run(code)
             found = kept[surface["name"]] = collect(folder, hidden)
             status = missing or ("timeout" if code is None else f"exit {code}")
-            if not run.record(name, code == 0, patch_id, said(found) if code == 0 else f"{status}; {said(found)}", ms,
-                              output=shown, status="could_not_run" if missing else "ran"):
-                run.not_run(*[f"product:{s['name']}" for s in mine[n + 1:]])
-                passed = False
-                break
+            passed = run.record(name, code == 0, patch_id, said(found) if code == 0 else f"{status}; {said(found)}", ms,
+                                output=shown, status="could_not_run" if missing else "ran") and passed
     finally:
         failed = began.stop()
     if passed and failed:

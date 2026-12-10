@@ -1686,7 +1686,7 @@
       ]
     },
     "STEP_FAILED": {
-      "says": "The last ship failed at a step and nothing has changed since. From rail advance, the answer shows the failure's output as it happened and has no facts.",
+      "says": "The last ship failed and nothing has changed since: at one step or at several, since a ship runs every step that does not depend on one that failed. From rail advance, the answer shows each failure's output as it happened and has no facts.",
       "owners": [
         "agent"
       ],
@@ -1698,20 +1698,52 @@
         "additionalProperties": false,
         "required": [
           "cwd",
-          "failed",
-          "output",
+          "failures",
           "findings"
         ],
         "properties": {
           "cwd": {
             "$ref": "#/$defs/cwd"
           },
-          "failed": {
-            "$ref": "#/$defs/failed"
-          },
-          "output": {
-            "type": "string",
-            "description": "What the failed step printed, when this clone kept it."
+          "failures": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "step",
+                "output"
+              ],
+              "properties": {
+                "step": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "detail": {
+                  "type": "string"
+                },
+                "signature": {
+                  "type": "string"
+                },
+                "counted": {
+                  "type": "boolean"
+                },
+                "tools_down": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                },
+                "output": {
+                  "type": "string",
+                  "description": "What the failed step printed, when this clone kept it."
+                }
+              },
+              "description": "One failed step's event: its name, how it ended, the signature of its output, and the output."
+            },
+            "description": "Every failed step of the last ship, in the order they ran, or every triage answer that stopped the patch."
           },
           "tried": {
             "type": "array",
@@ -1732,50 +1764,46 @@
             "description": "Consult's latest advice, while the attempt it was given for is still to come."
           },
           "triage": {
-            "anyOf": [
-              {
-                "type": "object",
-                "additionalProperties": false,
-                "required": [
-                  "question",
-                  "type",
-                  "answer"
-                ],
-                "properties": {
-                  "question": {
-                    "type": "string"
-                  },
-                  "type": {
-                    "type": "string"
-                  },
-                  "ask": {
-                    "type": "string"
-                  },
-                  "fact": {
-                    "type": "string"
-                  },
-                  "answer": {
-                    "type": "string"
-                  },
-                  "means": {
-                    "type": "string"
-                  },
-                  "reason": {
-                    "type": "string"
-                  },
-                  "evidence": {
-                    "type": "string"
-                  },
-                  "told": {
-                    "type": "string"
-                  }
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "question",
+                "type",
+                "answer"
+              ],
+              "properties": {
+                "question": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string"
+                },
+                "ask": {
+                  "type": "string"
+                },
+                "fact": {
+                  "type": "string"
+                },
+                "answer": {
+                  "type": "string"
+                },
+                "means": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                },
+                "evidence": {
+                  "type": "string"
+                },
+                "told": {
+                  "type": "string"
                 }
-              },
-              {
-                "type": "null"
               }
-            ],
-            "description": "When the step is triage: the question, the fact that raised it, the answer that stopped the change with what it means, the run's reason, and what the worker is told to do."
+            },
+            "description": "When the failed step is triage, one for each answer that stopped the change: the question, the fact that raised it, the answer with what it means, the run's reason, and what the worker is told to do."
           },
           "findings": {
             "$ref": "#/$defs/findings"
