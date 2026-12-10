@@ -1,6 +1,7 @@
 use axum::{
+    body::Bytes,
     extract::{Path, State},
-    http::StatusCode,
+    http::{header, StatusCode},
     response::IntoResponse,
     routing::{get, post},
     Json, Router,
@@ -9,9 +10,9 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 use super::dto::{
-    CreateMarketGroupRequest, CreatePredictionMarketRequest, DeployAccountRequest, FaucetRequest,
-    PlacePredictionOrderRequest, RedeemPositionsRequest, ResolveGroupMarketRequest,
-    ResolveMarketRequest,
+    CancelPredictionOrderRequest, CreateMarketGroupRequest, CreatePredictionMarketRequest,
+    DeployAccountRequest, FaucetOutcome, FaucetRequest, PlacePredictionOrderRequest,
+    RedeemPositionsRequest, ResolveGroupMarketRequest, ResolveMarketRequest,
 };
 use super::operator_auth::OperatorAuth;
 use super::service::PredictionMarketService;
@@ -187,8 +188,22 @@ async fn request_faucet(
     State(service): State<Arc<PredictionMarketService>>,
     Json(req): Json<FaucetRequest>,
 ) -> Result<impl IntoResponse, AppError> {
-    let res = service.request_faucet(req).await?;
-    Ok((StatusCode::OK, Json(res)))
+    match service.request_faucet(req).await? {
+        FaucetOutcome::Minted(res) => Ok((StatusCode::OK, Json(res)).into_response()),
+        FaucetOutcome::RateLimited { retry_after_secs } => Ok((
+            StatusCode::TOO_MANY_REQUESTS,
+            [(header::RETRY_AFTER, retry_after_secs.to_string())],
+            Json(serde_json::json!({
+                "error": format!(
+                    "Too Many Requests: one faucet mint per recipient per minute, retry in {}s",
+                    retry_after_secs
+                ),
+                "status": 429,
+                "code": "TOO_MANY_REQUESTS",
+            })),
+        )
+            .into_response()),
+    }
 }
 
 async fn list_user_orders(
@@ -210,8 +225,16 @@ async fn list_user_trades(
 async fn cancel_order(
     State(service): State<Arc<PredictionMarketService>>,
     Path(id): Path<Uuid>,
+    body: Bytes,
 ) -> Result<impl IntoResponse, AppError> {
-    service.cancel_order(&id).await?;
+    // An empty body is a cancel without a signature: the service answers 401 for it.
+    let req: CancelPredictionOrderRequest = if body.iter().all(|b| b.is_ascii_whitespace()) {
+        CancelPredictionOrderRequest::default()
+    } else {
+        serde_json::from_slice(&body)
+            .map_err(|e| AppError::BadRequest(format!("Invalid cancel body: {}", e)))?
+    };
+    service.cancel_order(&id, &req).await?;
     Ok((
         StatusCode::OK,
         Json(serde_json::json!({ "status": "CANCELLED" })),
