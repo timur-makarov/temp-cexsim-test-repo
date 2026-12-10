@@ -1,13 +1,6 @@
-pub mod anvil;
-#[allow(unused_imports)]
-pub use anvil::{spawn_test_server_with_anvil, AnvilTestServer};
-
 use axum::http::StatusCode;
 use market::create_app;
-#[allow(unused_imports)]
-use market::domains::market::dto::{
-    CandlePoint, HealthResponse, OrderBookDepthResponse, TradeHistoryResponse,
-};
+use market::domains::market::dto::{HealthResponse, OrderBookDepthResponse, TradeHistoryResponse};
 use market::domains::order::dto::{
     CancelAllOrdersResponse, CancelOrderResponse, ClosePositionResponse, OrderResponse,
     PlaceOrderRequest, PlaceOrderResponse, PositionHistoryResponse, PositionResponse,
@@ -26,7 +19,6 @@ pub struct TestApp {
     _db_path: String,
 }
 
-#[allow(dead_code)]
 impl TestApp {
     pub async fn spawn() -> Self {
         let db_name = format!("test_market_{}.db", Uuid::new_v4());

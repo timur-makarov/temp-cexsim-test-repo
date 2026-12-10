@@ -18,7 +18,7 @@ use crate::domains::market::service::MarketService;
 use crate::domains::order::repo::OrderRepository;
 use crate::domains::order::service::OrderService;
 use crate::domains::prediction_market::{
-    prediction_market_routes, PredictionMarketRepo, PredictionMarketService,
+    prediction_market_routes, ChainSettings, PredictionMarketRepo, PredictionMarketService,
     PredictionOrderBookEngine, SettlementQueue, SettlementWorker,
 };
 use crate::domains::user::repo::UserRepository;
@@ -93,11 +93,7 @@ pub fn create_app(pool: DbPool) -> Router {
     let conditional_tokens_address = config.conditional_tokens_address.clone();
 
     let (settlement_tx, settlement_rx) = tokio::sync::mpsc::channel(1000);
-    SettlementWorker::spawn(
-        settlement_rx,
-        pm_repo.clone(),
-        blockchain_client.clone(),
-    );
+    SettlementWorker::spawn(settlement_rx, pm_repo.clone(), blockchain_client.clone());
     let settlement_queue = SettlementQueue::new(settlement_tx);
     let pm_orderbook = Arc::new(PredictionOrderBookEngine::new());
     let test_oracle_address = config.test_oracle_address.clone();
@@ -108,11 +104,13 @@ pub fn create_app(pool: DbPool) -> Router {
         pm_orderbook,
         settlement_queue,
         blockchain_client,
-        exchange_address,
-        conditional_tokens_address,
-        test_oracle_address,
-        account_factory_address,
-        chain_id,
+        ChainSettings {
+            verifying_contract: exchange_address,
+            ctf_address: conditional_tokens_address,
+            test_oracle_address,
+            account_factory_address,
+            chain_id,
+        },
     ));
 
     let pm_service_init = prediction_market_service.clone();

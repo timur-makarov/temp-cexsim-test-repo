@@ -1,4 +1,4 @@
-mod testkit;
+pub mod testkit;
 
 use axum::http::StatusCode;
 use market::domains::order::model::{OrderSide, OrderStatus};

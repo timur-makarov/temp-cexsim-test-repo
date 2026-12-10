@@ -50,18 +50,30 @@ fn unix_now() -> u64 {
     u64::try_from(Utc::now().timestamp()).unwrap_or(0)
 }
 
+/// The on-chain addresses and chain id the service works against.
+pub struct ChainSettings {
+    pub verifying_contract: String,
+    pub ctf_address: String,
+    pub test_oracle_address: String,
+    pub account_factory_address: String,
+    pub chain_id: u64,
+}
+
 impl PredictionMarketService {
     pub fn new(
         repo: PredictionMarketRepo,
         orderbook: Arc<PredictionOrderBookEngine>,
         settlement: SettlementQueue,
         blockchain: BlockchainClient,
-        verifying_contract: String,
-        ctf_address: String,
-        test_oracle_address: String,
-        account_factory_address: String,
-        chain_id: u64,
+        chain: ChainSettings,
     ) -> Self {
+        let ChainSettings {
+            verifying_contract,
+            ctf_address,
+            test_oracle_address,
+            account_factory_address,
+            chain_id,
+        } = chain;
         Self {
             repo,
             orderbook,

@@ -282,9 +282,8 @@ impl PredictionOrderBookEngine {
 
                 while current_unfilled > 0 {
                     // Candidate 1: Best direct ask on same token
-                    let direct_cand: Option<(i64, SignedOrder)> = books
-                        .get(&order.token_id)
-                        .and_then(|b| {
+                    let direct_cand: Option<(i64, SignedOrder)> =
+                        books.get(&order.token_id).and_then(|b| {
                             for (&price, queue) in b.asks.iter() {
                                 if let Some(front_order) = queue.front() {
                                     return Some((price, front_order.clone()));

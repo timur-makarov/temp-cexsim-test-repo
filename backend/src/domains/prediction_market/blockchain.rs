@@ -1019,6 +1019,7 @@ fn to_min_be_bytes(val: u64) -> Vec<u8> {
 }
 
 /// Sign EIP-155 legacy transaction
+// Kept: this file may change only in layout under ticket 6; the eight fields are the RLP fields signed.
 #[allow(clippy::too_many_arguments)]
 pub fn sign_eip155_transaction(
     nonce: u64,

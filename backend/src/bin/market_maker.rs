@@ -8,18 +8,6 @@ use std::time::Duration;
 use tokio::time::sleep;
 
 #[derive(Debug, Serialize, Deserialize)]
-struct CreateUserReq {
-    username: String,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-struct UserResp {
-    id: String,
-    username: String,
-    api_key: String,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
 struct PlaceOrderReq {
     symbol: String,
     side: String,
@@ -66,9 +54,7 @@ struct CandleResp {
 }
 
 #[derive(Clone)]
-#[allow(dead_code)]
 struct BotAccount {
-    name: String,
     api_key: String,
 }
 
@@ -160,13 +146,11 @@ impl MarketMakerConfig {
                         i += 1;
                     }
                 }
-                "--duration" => {
-                    if i + 1 < args.len() {
-                        if let Ok(d) = args[i + 1].parse() {
-                            duration_secs = Some(d);
-                        }
-                        i += 1;
+                "--duration" if i + 1 < args.len() => {
+                    if let Ok(d) = args[i + 1].parse() {
+                        duration_secs = Some(d);
                     }
+                    i += 1;
                 }
                 _ => {}
             }
@@ -232,7 +216,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let role = if is_maker { "maker" } else { "taker" };
         let bot_name = format!("bot_{}_{}_{}", role, i + 1, run_id);
         bots.push(BotAccount {
-            name: bot_name.clone(),
             api_key: format!("bot:{}", bot_name),
         });
     }

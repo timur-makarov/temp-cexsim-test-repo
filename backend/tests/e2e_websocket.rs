@@ -1,4 +1,4 @@
-mod testkit;
+pub mod testkit;
 
 use futures_util::StreamExt;
 use market::domains::market::dto::WsSnapshotPayload;

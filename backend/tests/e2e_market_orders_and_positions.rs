@@ -1,4 +1,4 @@
-mod testkit;
+pub mod testkit;
 
 use axum::http::StatusCode;
 use futures_util::StreamExt;
@@ -62,9 +62,7 @@ async fn test_market_order_persistence_and_subsequent_match() {
     assert_eq!(maker_fill_resp.trades[0].price, 5020000);
 
     // 5. Verify Taker's market order is now FILLED
-    let taker_order_updated = app
-        .get_order_as(&taker.id, &market_resp_2.order.id)
-        .await;
+    let taker_order_updated = app.get_order_as(&taker.id, &market_resp_2.order.id).await;
     assert_eq!(taker_order_updated.0, StatusCode::OK);
     let taker_order_final: market::domains::order::dto::OrderResponse =
         taker_order_updated.1.json().await.unwrap();
@@ -182,9 +180,7 @@ async fn test_close_position_creates_position_history() {
     assert_eq!(positions_after.len(), 0);
 
     // Verify Position History record is recorded with realized PnL
-    let history = app
-        .get_position_history_as(&trader.id, Some(symbol))
-        .await;
+    let history = app.get_position_history_as(&trader.id, Some(symbol)).await;
     assert_eq!(history.len(), 1);
     assert_eq!(history[0].symbol, symbol);
     assert_eq!(history[0].side, PositionSide::Long);
@@ -373,9 +369,7 @@ async fn test_multi_level_sweep_position_close_creates_single_history_record() {
     assert_eq!(pos_after.len(), 0);
 
     // CRITICAL: Verify Position History has EXACTLY 1 consolidated record (not 2 records for the 2 trades)
-    let history = app
-        .get_position_history_as(&trader.id, Some(symbol))
-        .await;
+    let history = app.get_position_history_as(&trader.id, Some(symbol)).await;
     assert_eq!(
         history.len(),
         1,
@@ -424,9 +418,7 @@ async fn test_partial_closes_accumulate_into_single_final_position_history() {
     assert_eq!(pos_mid[0].entry_price, 5000000);
 
     // Position history must be EMPTY because position is still active/open
-    let hist_mid = app
-        .get_position_history_as(&trader.id, Some(symbol))
-        .await;
+    let hist_mid = app.get_position_history_as(&trader.id, Some(symbol)).await;
     assert_eq!(
         hist_mid.len(),
         0,
@@ -446,9 +438,7 @@ async fn test_partial_closes_accumulate_into_single_final_position_history() {
     assert_eq!(pos_final.len(), 0);
 
     // Position history must now have EXACTLY 1 consolidated record for the full 10 BTC position
-    let hist_final = app
-        .get_position_history_as(&trader.id, Some(symbol))
-        .await;
+    let hist_final = app.get_position_history_as(&trader.id, Some(symbol)).await;
     assert_eq!(hist_final.len(), 1);
     assert_eq!(hist_final[0].quantity, 10);
     assert_eq!(hist_final[0].entry_price, 5000000);
@@ -496,9 +486,7 @@ async fn test_short_position_closure_and_realized_pnl() {
     assert_eq!(pos_after.len(), 0);
 
     // Verify 1 Position History record
-    let history = app
-        .get_position_history_as(&trader.id, Some(symbol))
-        .await;
+    let history = app.get_position_history_as(&trader.id, Some(symbol)).await;
     assert_eq!(history.len(), 1);
     assert_eq!(history[0].side, PositionSide::Short);
     assert_eq!(history[0].quantity, 10);

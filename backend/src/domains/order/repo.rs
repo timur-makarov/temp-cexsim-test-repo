@@ -667,43 +667,27 @@ impl OrderRepository {
         trade: &Trade,
     ) -> Result<(), AppError> {
         // Apply BUY to buyer
-        self.apply_trade_side_in_tx(
-            tx,
-            &trade.buyer_user_id,
-            &trade.symbol,
-            OrderSide::Buy,
-            trade.quantity,
-            trade.price,
-            trade.created_at,
-        )
-        .await?;
+        self.apply_trade_side_in_tx(tx, &trade.buyer_user_id, OrderSide::Buy, trade)
+            .await?;
 
         // Apply SELL to seller
-        self.apply_trade_side_in_tx(
-            tx,
-            &trade.seller_user_id,
-            &trade.symbol,
-            OrderSide::Sell,
-            trade.quantity,
-            trade.price,
-            trade.created_at,
-        )
-        .await?;
+        self.apply_trade_side_in_tx(tx, &trade.seller_user_id, OrderSide::Sell, trade)
+            .await?;
 
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
     async fn apply_trade_side_in_tx(
         &self,
         tx: &mut Transaction<'static, Sqlite>,
         user_id: &str,
-        symbol: &str,
         side: OrderSide,
-        qty: i64,
-        price: i64,
-        now: i64,
+        trade: &Trade,
     ) -> Result<(), AppError> {
+        let symbol = trade.symbol.as_str();
+        let qty = trade.quantity;
+        let price = trade.price;
+        let now = trade.created_at;
         let existing = self.get_position_in_tx(tx, user_id, symbol).await?;
 
         match existing {
