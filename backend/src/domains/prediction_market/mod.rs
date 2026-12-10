@@ -15,5 +15,5 @@ pub use handler::prediction_market_routes;
 pub use model::*;
 pub use orderbook::PredictionOrderBookEngine;
 pub use repo::PredictionMarketRepo;
-pub use service::PredictionMarketService;
+pub use service::{ChainSettings, PredictionMarketService};
 pub use settlement::{SettlementQueue, SettlementWorker};

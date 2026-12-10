@@ -1,13 +1,6 @@
-pub mod anvil;
-#[allow(unused_imports)]
-pub use anvil::{spawn_test_server_with_anvil, AnvilTestServer};
-
 use axum::http::StatusCode;
 use market::create_app;
-#[allow(unused_imports)]
-use market::domains::market::dto::{
-    CandlePoint, HealthResponse, OrderBookDepthResponse, TradeHistoryResponse,
-};
+use market::domains::market::dto::{HealthResponse, OrderBookDepthResponse, TradeHistoryResponse};
 use market::domains::order::dto::{
     CancelAllOrdersResponse, CancelOrderResponse, ClosePositionResponse, OrderResponse,
     PlaceOrderRequest, PlaceOrderResponse, PositionHistoryResponse, PositionResponse,
@@ -26,6 +19,7 @@ pub struct TestApp {
     _db_path: String,
 }
 
+// Kept: each e2e test binary compiles this module and calls a different subset of these helpers.
 #[allow(dead_code)]
 impl TestApp {
     pub async fn spawn() -> Self {

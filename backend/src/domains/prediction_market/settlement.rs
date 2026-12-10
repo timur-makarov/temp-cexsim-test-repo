@@ -86,7 +86,10 @@ impl SettlementWorker {
             .await
         {
             Ok(hash) => {
-                info!("On-chain direct settlement succeeded with tx hash: {}", hash);
+                info!(
+                    "On-chain direct settlement succeeded with tx hash: {}",
+                    hash
+                );
                 Some(hash)
             }
             Err(e) => {
@@ -140,7 +143,10 @@ impl SettlementWorker {
             .await
         {
             Ok(hash) => {
-                info!("On-chain matchMintOrders settlement succeeded with tx hash: {}", hash);
+                info!(
+                    "On-chain matchMintOrders settlement succeeded with tx hash: {}",
+                    hash
+                );
                 Some(hash)
             }
             Err(e) => {

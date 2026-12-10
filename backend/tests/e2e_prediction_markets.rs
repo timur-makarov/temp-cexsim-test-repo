@@ -1,4 +1,5 @@
-mod testkit;
+#[path = "testkit/anvil.rs"]
+mod anvil;
 
 use axum::http::StatusCode;
 use chrono::Utc;
@@ -9,12 +10,12 @@ use serde_json::json;
 use std::time::Duration;
 use uuid::Uuid;
 
+use anvil::spawn_test_server_with_anvil;
 use market::domains::prediction_market::dto::EIP712OrderPayload;
 use market::domains::prediction_market::eip712::{
     eth_address_from_key, sign_cancel_order, sign_faucet_request, sign_order_payload,
 };
 use market::domains::prediction_market::model::OrderSide;
-use testkit::spawn_test_server_with_anvil;
 
 /// The operator key the harness exported for the test server.
 fn operator_key() -> String {
@@ -46,11 +47,7 @@ impl TestAccount {
     }
 
     /// Faucet body for this account as recipient, signed by its own key.
-    fn faucet_body(
-        &self,
-        amount: u64,
-        anvil: &testkit::anvil::AnvilTestServer,
-    ) -> serde_json::Value {
+    fn faucet_body(&self, amount: u64, anvil: &anvil::AnvilTestServer) -> serde_json::Value {
         let deadline = auth_deadline();
         let signature = sign_faucet_request(
             &self.address,
@@ -74,7 +71,7 @@ impl TestAccount {
         &self,
         order_id: &str,
         deadline: u64,
-        anvil: &testkit::anvil::AnvilTestServer,
+        anvil: &anvil::AnvilTestServer,
     ) -> serde_json::Value {
         let signature = sign_cancel_order(
             order_id,
@@ -87,11 +84,7 @@ impl TestAccount {
         json!({ "deadline": deadline, "signature": signature })
     }
 
-    fn cancel_body(
-        &self,
-        order_id: &str,
-        anvil: &testkit::anvil::AnvilTestServer,
-    ) -> serde_json::Value {
+    fn cancel_body(&self, order_id: &str, anvil: &anvil::AnvilTestServer) -> serde_json::Value {
         self.cancel_body_with_deadline(order_id, auth_deadline(), anvil)
     }
 }
@@ -108,8 +101,7 @@ fn create_signed_order_payload(
     price_bps: i64,
     quantity: i64,
     nonce: i64,
-    verifying_contract: &str,
-    chain_id: u64,
+    anvil: &anvil::AnvilTestServer,
 ) -> serde_json::Value {
     let maker_amount = match side {
         OrderSide::Buy => {
@@ -157,7 +149,7 @@ fn create_signed_order_payload(
         signature: String::new(),
     };
 
-    let signature = account.sign_order(&payload, verifying_contract, chain_id);
+    let signature = account.sign_order(&payload, &anvil.addresses.ctf_exchange, anvil.chain_id);
     payload.signature = signature;
 
     serde_json::to_value(&payload).unwrap()
@@ -345,7 +337,7 @@ async fn test_prediction_market_lifecycle() {
         "market_id": market_id,
         "price_bps": 64, // 64 cents
         "quantity": 100, // 100 shares
-        "order": create_signed_order_payload(&maker, &yes_token_id, OrderSide::Buy, 64, 100, 101, &anvil.addresses.ctf_exchange, anvil.chain_id)
+        "order": create_signed_order_payload(&maker, &yes_token_id, OrderSide::Buy, 64, 100, 101, &anvil)
     });
 
     let order_res = client
@@ -385,7 +377,7 @@ async fn test_prediction_market_lifecycle() {
         "market_id": market_id,
         "price_bps": 36, // 36 cents (crosses with 64 cents YES bid)
         "quantity": 100, // 100 shares
-        "order": create_signed_order_payload(&taker, &no_token_id, OrderSide::Buy, 36, 100, 102, &anvil.addresses.ctf_exchange, anvil.chain_id)
+        "order": create_signed_order_payload(&taker, &no_token_id, OrderSide::Buy, 36, 100, 102, &anvil)
     });
 
     let match_res = client
@@ -483,7 +475,7 @@ async fn test_cross_outcome_mint_on_match_blockchain_verification() {
             "market_id": market_id,
             "price_bps": 60,
             "quantity": 100,
-            "order": create_signed_order_payload(&user_yes, &yes_token_id, OrderSide::Buy, 60, 100, 201, &anvil.addresses.ctf_exchange, anvil.chain_id)
+            "order": create_signed_order_payload(&user_yes, &yes_token_id, OrderSide::Buy, 60, 100, 201, &anvil)
         }))
         .send()
         .await
@@ -500,7 +492,7 @@ async fn test_cross_outcome_mint_on_match_blockchain_verification() {
             "market_id": market_id,
             "price_bps": 40,
             "quantity": 100,
-            "order": create_signed_order_payload(&user_no, &no_token_id, OrderSide::Buy, 40, 100, 202, &anvil.addresses.ctf_exchange, anvil.chain_id)
+            "order": create_signed_order_payload(&user_no, &no_token_id, OrderSide::Buy, 40, 100, 202, &anvil)
         }))
         .send()
         .await
@@ -623,7 +615,7 @@ async fn test_user_orders_and_cancellation() {
         "market_id": market_id,
         "price_bps": 50,
         "quantity": 200,
-        "order": create_signed_order_payload(&maker, yes_token_id, OrderSide::Buy, 50, 200, 301, &anvil.addresses.ctf_exchange, anvil.chain_id)
+        "order": create_signed_order_payload(&maker, yes_token_id, OrderSide::Buy, 50, 200, 301, &anvil)
     });
 
     let res = client
@@ -720,7 +712,7 @@ async fn test_resting_order_match_fill_sync() {
         "market_id": market_id,
         "price_bps": 50,
         "quantity": 100,
-        "order": create_signed_order_payload(&maker, yes_token_id, OrderSide::Buy, 50, 100, 401, &anvil.addresses.ctf_exchange, anvil.chain_id)
+        "order": create_signed_order_payload(&maker, yes_token_id, OrderSide::Buy, 50, 100, 401, &anvil)
     });
 
     let res1 = client
@@ -738,7 +730,7 @@ async fn test_resting_order_match_fill_sync() {
         "market_id": market_id,
         "price_bps": 50,
         "quantity": 40,
-        "order": create_signed_order_payload(&taker, no_token_id, OrderSide::Buy, 50, 40, 402, &anvil.addresses.ctf_exchange, anvil.chain_id)
+        "order": create_signed_order_payload(&taker, no_token_id, OrderSide::Buy, 50, 40, 402, &anvil)
     });
 
     let res2 = client
@@ -835,7 +827,7 @@ async fn test_market_group_resolution_and_flush() {
         "market_id": group_id,
         "price_bps": 70,
         "quantity": 50,
-        "order": create_signed_order_payload(&maker, cand_a_yes, OrderSide::Buy, 70, 50, 501, &anvil.addresses.ctf_exchange, anvil.chain_id)
+        "order": create_signed_order_payload(&maker, cand_a_yes, OrderSide::Buy, 70, 50, 501, &anvil)
     });
     client
         .post(format!("{}/api/v1/prediction-markets/orders", base_url))
@@ -972,7 +964,7 @@ async fn test_cross_outcome_partial_fill_and_subsequent_sweep() {
             "market_id": market_id,
             "price_bps": 55,
             "quantity": 100,
-            "order": create_signed_order_payload(&user1, yes_token_id, OrderSide::Buy, 55, 100, 601, &anvil.addresses.ctf_exchange, anvil.chain_id)
+            "order": create_signed_order_payload(&user1, yes_token_id, OrderSide::Buy, 55, 100, 601, &anvil)
         }))
         .send()
         .await
@@ -987,7 +979,7 @@ async fn test_cross_outcome_partial_fill_and_subsequent_sweep() {
             "market_id": market_id,
             "price_bps": 50,
             "quantity": 40,
-            "order": create_signed_order_payload(&user2, no_token_id, OrderSide::Buy, 50, 40, 602, &anvil.addresses.ctf_exchange, anvil.chain_id)
+            "order": create_signed_order_payload(&user2, no_token_id, OrderSide::Buy, 50, 40, 602, &anvil)
         }))
         .send()
         .await
@@ -1019,7 +1011,7 @@ async fn test_cross_outcome_partial_fill_and_subsequent_sweep() {
             "market_id": market_id,
             "price_bps": 50,
             "quantity": 60,
-            "order": create_signed_order_payload(&user3, no_token_id, OrderSide::Buy, 50, 60, 603, &anvil.addresses.ctf_exchange, anvil.chain_id)
+            "order": create_signed_order_payload(&user3, no_token_id, OrderSide::Buy, 50, 60, 603, &anvil)
         }))
         .send()
         .await
@@ -1076,7 +1068,7 @@ async fn test_insufficient_collateral_rejection() {
             "market_id": Uuid::new_v4().to_string(),
             "price_bps": 60,
             "quantity": 100,
-            "order": create_signed_order_payload(&uncollateralized_user, "0x11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff", OrderSide::Buy, 60, 100, 701, &anvil.addresses.ctf_exchange, anvil.chain_id)
+            "order": create_signed_order_payload(&uncollateralized_user, "0x11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff", OrderSide::Buy, 60, 100, 701, &anvil)
         }))
         .send()
         .await
@@ -1236,7 +1228,7 @@ async fn test_market_group_full_trading_and_settlement_lifecycle() {
             "market_id": group_id,
             "price_bps": 70,
             "quantity": 100,
-            "order": create_signed_order_payload(&user_a, &brazil_yes, OrderSide::Buy, 70, 100, 801, &anvil.addresses.ctf_exchange, anvil.chain_id)
+            "order": create_signed_order_payload(&user_a, &brazil_yes, OrderSide::Buy, 70, 100, 801, &anvil)
         }))
         .send()
         .await
@@ -1252,7 +1244,7 @@ async fn test_market_group_full_trading_and_settlement_lifecycle() {
             "market_id": group_id,
             "price_bps": 30,
             "quantity": 100,
-            "order": create_signed_order_payload(&user_b, &brazil_no, OrderSide::Buy, 30, 100, 802, &anvil.addresses.ctf_exchange, anvil.chain_id)
+            "order": create_signed_order_payload(&user_b, &brazil_no, OrderSide::Buy, 30, 100, 802, &anvil)
         }))
         .send()
         .await
@@ -1268,7 +1260,7 @@ async fn test_market_group_full_trading_and_settlement_lifecycle() {
             "market_id": group_id,
             "price_bps": 80,
             "quantity": 50,
-            "order": create_signed_order_payload(&user_c, &argentina_no, OrderSide::Buy, 80, 50, 803, &anvil.addresses.ctf_exchange, anvil.chain_id)
+            "order": create_signed_order_payload(&user_c, &argentina_no, OrderSide::Buy, 80, 50, 803, &anvil)
         }))
         .send()
         .await
@@ -1282,7 +1274,7 @@ async fn test_market_group_full_trading_and_settlement_lifecycle() {
             "market_id": group_id,
             "price_bps": 20,
             "quantity": 50,
-            "order": create_signed_order_payload(&user_d, &argentina_yes, OrderSide::Buy, 20, 50, 804, &anvil.addresses.ctf_exchange, anvil.chain_id)
+            "order": create_signed_order_payload(&user_d, &argentina_yes, OrderSide::Buy, 20, 50, 804, &anvil)
         }))
         .send()
         .await
@@ -1471,7 +1463,7 @@ async fn test_secondary_market_direct_match_and_outcome_balance_guard() {
             "market_id": market_id,
             "price_bps": 60,
             "quantity": 100,
-            "order": create_signed_order_payload(&user_seller, &yes_token_id, OrderSide::Buy, 60, 100, 901, &anvil.addresses.ctf_exchange, anvil.chain_id)
+            "order": create_signed_order_payload(&user_seller, &yes_token_id, OrderSide::Buy, 60, 100, 901, &anvil)
         }))
         .send()
         .await
@@ -1483,7 +1475,7 @@ async fn test_secondary_market_direct_match_and_outcome_balance_guard() {
             "market_id": market_id,
             "price_bps": 40,
             "quantity": 100,
-            "order": create_signed_order_payload(&user_minter, &no_token_id, OrderSide::Buy, 40, 100, 902, &anvil.addresses.ctf_exchange, anvil.chain_id)
+            "order": create_signed_order_payload(&user_minter, &no_token_id, OrderSide::Buy, 40, 100, 902, &anvil)
         }))
         .send()
         .await
@@ -1505,7 +1497,7 @@ async fn test_secondary_market_direct_match_and_outcome_balance_guard() {
             "market_id": market_id,
             "price_bps": 65,
             "quantity": 50,
-            "order": create_signed_order_payload(&user_unheld, &yes_token_id, OrderSide::Sell, 65, 50, 903, &anvil.addresses.ctf_exchange, anvil.chain_id)
+            "order": create_signed_order_payload(&user_unheld, &yes_token_id, OrderSide::Sell, 65, 50, 903, &anvil)
         }))
         .send()
         .await
@@ -1525,7 +1517,7 @@ async fn test_secondary_market_direct_match_and_outcome_balance_guard() {
             "market_id": market_id,
             "price_bps": 65,
             "quantity": 50,
-            "order": create_signed_order_payload(&user_seller, &yes_token_id, OrderSide::Sell, 65, 50, 904, &anvil.addresses.ctf_exchange, anvil.chain_id)
+            "order": create_signed_order_payload(&user_seller, &yes_token_id, OrderSide::Sell, 65, 50, 904, &anvil)
         }))
         .send()
         .await
@@ -1557,7 +1549,7 @@ async fn test_secondary_market_direct_match_and_outcome_balance_guard() {
             "market_id": market_id,
             "price_bps": 65,
             "quantity": 50,
-            "order": create_signed_order_payload(&user_buyer, &yes_token_id, OrderSide::Buy, 65, 50, 905, &anvil.addresses.ctf_exchange, anvil.chain_id)
+            "order": create_signed_order_payload(&user_buyer, &yes_token_id, OrderSide::Buy, 65, 50, 905, &anvil)
         }))
         .send()
         .await
@@ -1650,7 +1642,7 @@ async fn test_prediction_market_user_trades_endpoint() {
             "market_id": market_id,
             "price_bps": 55,
             "quantity": 80,
-            "order": create_signed_order_payload(&user1, yes_token_id, OrderSide::Buy, 55, 80, 1001, &anvil.addresses.ctf_exchange, anvil.chain_id)
+            "order": create_signed_order_payload(&user1, yes_token_id, OrderSide::Buy, 55, 80, 1001, &anvil)
         }))
         .send()
         .await
@@ -1662,7 +1654,7 @@ async fn test_prediction_market_user_trades_endpoint() {
             "market_id": market_id,
             "price_bps": 45,
             "quantity": 80,
-            "order": create_signed_order_payload(&user2, no_token_id, OrderSide::Buy, 45, 80, 1002, &anvil.addresses.ctf_exchange, anvil.chain_id)
+            "order": create_signed_order_payload(&user2, no_token_id, OrderSide::Buy, 45, 80, 1002, &anvil)
         }))
         .send()
         .await
@@ -1745,7 +1737,7 @@ async fn test_prediction_market_input_validations_and_limits() {
             "market_id": Uuid::new_v4().to_string(),
             "price_bps": 0,
             "quantity": 10,
-            "order": create_signed_order_payload(&user, "0x123", OrderSide::Buy, 0, 10, 1, &anvil.addresses.ctf_exchange, anvil.chain_id)
+            "order": create_signed_order_payload(&user, "0x123", OrderSide::Buy, 0, 10, 1, &anvil)
         }))
         .send()
         .await
@@ -1759,7 +1751,7 @@ async fn test_prediction_market_input_validations_and_limits() {
             "market_id": Uuid::new_v4().to_string(),
             "price_bps": 100,
             "quantity": 10,
-            "order": create_signed_order_payload(&user, "0x123", OrderSide::Buy, 100, 10, 2, &anvil.addresses.ctf_exchange, anvil.chain_id)
+            "order": create_signed_order_payload(&user, "0x123", OrderSide::Buy, 100, 10, 2, &anvil)
         }))
         .send()
         .await
@@ -1773,7 +1765,7 @@ async fn test_prediction_market_input_validations_and_limits() {
             "market_id": Uuid::new_v4().to_string(),
             "price_bps": 50,
             "quantity": 0,
-            "order": create_signed_order_payload(&user, "0x123", OrderSide::Buy, 50, 0, 3, &anvil.addresses.ctf_exchange, anvil.chain_id)
+            "order": create_signed_order_payload(&user, "0x123", OrderSide::Buy, 50, 0, 3, &anvil)
         }))
         .send()
         .await
@@ -1829,7 +1821,7 @@ async fn test_prediction_market_input_validations_and_limits() {
 
 #[tokio::test]
 async fn test_anvil_harness_is_isolated() {
-    use testkit::AnvilTestServer;
+    use anvil::AnvilTestServer;
 
     let tracked = |rel: &str| {
         std::fs::read(
@@ -2098,7 +2090,7 @@ async fn test_cancel_and_faucet_require_owner_signature() {
             "market_id": market_id,
             "price_bps": 40,
             "quantity": 100,
-            "order": create_signed_order_payload(&owner, yes_token_id, OrderSide::Buy, 40, 100, 777, &anvil.addresses.ctf_exchange, anvil.chain_id)
+            "order": create_signed_order_payload(&owner, yes_token_id, OrderSide::Buy, 40, 100, 777, &anvil)
         }))
         .send()
         .await

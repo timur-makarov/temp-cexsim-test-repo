@@ -14,13 +14,11 @@ const TEST_OPERATOR_API_KEY: &str = "test-operator-key";
 
 static ANVIL_INSTANCE: OnceCell<Arc<AnvilTestServer>> = OnceCell::const_new();
 
-#[allow(dead_code)]
 pub struct AnvilTestServer {
     pub rpc_url: String,
     pub chain_id: u64,
     pub addresses: ContractAddresses,
     pub operator_private_key: String,
-    pub operator_address: String,
     pub blockchain_client: BlockchainClient,
     /// Temporary directory holding this chain's copy of `contracts/` (with its addresses.json).
     pub work_dir: PathBuf,
@@ -170,7 +168,6 @@ impl AnvilTestServer {
             chain_id,
             addresses,
             operator_private_key,
-            operator_address,
             blockchain_client,
             work_dir,
             _child: child,

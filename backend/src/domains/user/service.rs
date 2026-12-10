@@ -107,11 +107,9 @@ impl UserService {
     }
 
     pub async fn get_user_by_address(&self, address: &str) -> Result<UserResponse, AppError> {
-        let user = self
-            .repo
-            .find_by_address(address)
-            .await?
-            .ok_or_else(|| AppError::NotFound(format!("User with address '{}' not found", address)))?;
+        let user = self.repo.find_by_address(address).await?.ok_or_else(|| {
+            AppError::NotFound(format!("User with address '{}' not found", address))
+        })?;
 
         Ok(UserResponse::from(user))
     }

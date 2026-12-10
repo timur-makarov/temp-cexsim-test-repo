@@ -693,6 +693,7 @@ impl OrderRepository {
         Ok(())
     }
 
+    // Kept: a private helper whose arguments are one trade leg; a struct would be a refactor beyond lint fixes.
     #[allow(clippy::too_many_arguments)]
     async fn apply_trade_side_in_tx(
         &self,
