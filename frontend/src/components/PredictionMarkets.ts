@@ -1084,7 +1084,7 @@ export class PredictionMarketsComponent {
         if (!orderId) return;
 
         try {
-          await api.cancelPredictionOrder(orderId);
+          await PredictionMarketContractService.cancelPredictionOrder(orderId);
           this.showToast('Order cancelled successfully!');
           await this.fetchUserSharesAndOrders();
         } catch (err: any) {

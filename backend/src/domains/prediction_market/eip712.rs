@@ -475,6 +475,39 @@ pub fn sign_faucet_request(
 mod auth_message_tests {
     use super::*;
 
+    /// Signatures made by viem's `signTypedData` (the frontend wallet) with key 0x07..07 recover
+    /// to that key's address here, so both sides hash `CancelOrder` and `FaucetRequest` alike.
+    #[test]
+    fn viem_signatures_recover() {
+        let contract = "0x5FbDB2315678afecb367f032d93F642f64180aa3";
+        let expected = "0x4a62316623ad457f02cdc5d997ded67a383ec569";
+        let cancel_sig = "0x3cb33883583e8390ec5735495af2da30da984958dc7684145493918b1abd53be6cf8b99e13b4b9dbd05f25d1564f0de70761151291cce3ae22b3a7a3521e90691c";
+        assert_eq!(
+            recover_cancel_order_signer(
+                "6f1c2e9a-0b7d-4c1e-9f3a-2d5b8e7c4a10",
+                1_700_000_000,
+                cancel_sig,
+                contract,
+                31337
+            )
+            .unwrap(),
+            expected
+        );
+        let faucet_sig = "0x61db8b1a5316d08876de142f53a1ea8640ea1497b56b0472d3ee1043e50a113f3d8573b3b496b2aa8a527d716407f0789857a41fe9a38729b88e5777f626aa4d1b";
+        assert_eq!(
+            recover_faucet_request_signer(
+                "0x00000000000000000000000000000000000000ab",
+                1000,
+                1_700_000_000,
+                faucet_sig,
+                contract,
+                31337
+            )
+            .unwrap(),
+            expected
+        );
+    }
+
     #[test]
     fn deadline_window() {
         assert!(!auth_deadline_is_valid(100, 100));

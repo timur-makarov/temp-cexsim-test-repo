@@ -363,24 +363,41 @@ export const api = {
     return res.json();
   },
 
-  async cancelPredictionOrder(orderId: string): Promise<void> {
+  /**
+   * Cancel a prediction order. `signature` is the EIP-712 `CancelOrder(string orderId,uint256 deadline)`
+   * signature by the key that signed the order.
+   */
+  async cancelPredictionOrder(orderId: string, signature: string, deadline: number): Promise<void> {
     const res = await fetch(`${API_BASE}/prediction-markets/orders/${encodeURIComponent(orderId)}/cancel`, {
       method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ signature, deadline }),
     });
     if (!res.ok) {
-      throw new Error(`Failed to cancel prediction order`);
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || err.message || 'Failed to cancel prediction order');
     }
   },
 
-  async requestFaucet(recipient: string, amount?: number): Promise<FaucetResponseDTO> {
+  /**
+   * Request faucet MakarCoins. `signature` is the EIP-712
+   * `FaucetRequest(address recipient,uint256 amount,uint256 deadline)` signature by the recipient's
+   * key (or the owner key of the recipient smart account). One mint per recipient per minute.
+   */
+  async requestFaucet(
+    recipient: string,
+    amount: number,
+    signature: string,
+    deadline: number
+  ): Promise<FaucetResponseDTO> {
     const res = await fetch(`${API_BASE}/prediction-markets/faucet`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ recipient, amount }),
+      body: JSON.stringify({ recipient, amount, signature, deadline }),
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({ message: res.statusText }));
-      throw new Error(err.message || 'Failed to request faucet tokens');
+      throw new Error(err.error || err.message || 'Failed to request faucet tokens');
     }
     return res.json();
   },

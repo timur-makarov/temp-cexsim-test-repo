@@ -1,7 +1,11 @@
 // Prediction Market Contract Service (Backend-Routed Smart Contract Interactions)
 
-import { AccountAbstractionService } from './accountAbstraction';
+import { AccountAbstractionService, addresses } from './accountAbstraction';
 import { api } from './api';
+import { Web3AuthService } from './web3AuthService';
+
+/** How far ahead signed cancel/faucet requests expire (the backend allows at most 10 minutes). */
+const AUTH_DEADLINE_SECS = 300;
 
 export interface FaucetMintResult {
   txHash: string;
@@ -62,8 +66,43 @@ export class PredictionMarketContractService {
     }
   }
 
+  /** The exchange's EIP-712 domain, the same one orders are signed in. */
+  private static exchangeDomain() {
+    return {
+      name: 'PredictionMarketExchange',
+      version: '1',
+      chainId: addresses.chainId,
+      verifyingContract: addresses.ctfExchange as `0x${string}`,
+    };
+  }
+
+  private static authDeadline(): number {
+    return Math.floor(Date.now() / 1000) + AUTH_DEADLINE_SECS;
+  }
+
   /**
-   * Request sponsored MakarCoin faucet minting via backend operator
+   * Cancel a prediction order, signing `CancelOrder(orderId, deadline)` with the wallet key that
+   * signed the order.
+   */
+  public static async cancelPredictionOrder(orderId: string): Promise<void> {
+    const deadline = this.authDeadline();
+    const signature = await Web3AuthService.signTypedData({
+      domain: this.exchangeDomain(),
+      types: {
+        CancelOrder: [
+          { name: 'orderId', type: 'string' },
+          { name: 'deadline', type: 'uint256' },
+        ],
+      },
+      primaryType: 'CancelOrder',
+      message: { orderId, deadline: BigInt(deadline) },
+    });
+    await api.cancelPredictionOrder(orderId, signature, deadline);
+  }
+
+  /**
+   * Request sponsored MakarCoin faucet minting via backend operator. The recipient is the user's
+   * smart account; the wallet (its owner key) signs `FaucetRequest(recipient, amount, deadline)`.
    */
   public static async mintMakarCoins(
     amountWei: bigint = 1000n * 10n ** 18n
@@ -74,7 +113,20 @@ export class PredictionMarketContractService {
     const amountTokens = Number(amountWei / 10n ** 18n);
 
     try {
-      const data = await api.requestFaucet(recipient, amountTokens);
+      const deadline = this.authDeadline();
+      const signature = await Web3AuthService.signTypedData({
+        domain: this.exchangeDomain(),
+        types: {
+          FaucetRequest: [
+            { name: 'recipient', type: 'address' },
+            { name: 'amount', type: 'uint256' },
+            { name: 'deadline', type: 'uint256' },
+          ],
+        },
+        primaryType: 'FaucetRequest',
+        message: { recipient, amount: BigInt(amountTokens), deadline: BigInt(deadline) },
+      });
+      const data = await api.requestFaucet(recipient, amountTokens, signature, deadline);
       this.clearCache(recipient);
       this.triggerBalanceRefresh(recipient);
       return {
