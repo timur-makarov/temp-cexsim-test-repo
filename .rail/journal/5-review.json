@@ -1,0 +1,23 @@
+{
+  "schema": "review/v1",
+  "ticket": "5",
+  "runs": [
+    {
+      "run": 1,
+      "role": "review",
+      "patch_id": "ee5de19ca34085490b571132e67f89b85ee2db54",
+      "head": "14222fce86f2",
+      "at": "2026-12-10T01:41:19Z",
+      "model": "claude-opus-5-5",
+      "cost_usd": 0.6220186,
+      "tokens": {
+        "in": 16,
+        "out": 5353,
+        "cache_read": 356433,
+        "cache_write": 55451
+      },
+      "summary": "I found no problems that block this change or are worth fixing first. I read the diff against the code it calls: how `parse_address` parses addresses, how `verify_order_signature` checks orders, `repo.save_order` (the only place a prediction order is stored) and `repo.cancel_order`, `compute_account_address` (the `eth_call` used for smart accounts), `mint_from_faucet`, and the frontend's signing domain next to the one used for order signing. I ran the new EIP-712 unit tests (3 passed) and the whole e2e_prediction_markets suite against anvil, which starts a local chain and deploys the contracts. All 19 tests passed, including `test_cancel_and_faucet_require_owner_signature`, the test named in the Done Contract. Cancel compares two signers: the key that signed the cancel message, and the key that signed the stored order. Every stored order passed through the same recovery step when it was placed, so a valid order can't make the cancel fail with a 500. Both the signature check and the deadline check run before anything is changed. The faucet throttle has no gap between checking the per-recipient cooldown and recording the mint: both happen under one lock, and the slot is freed only if that same mint fails. Writing a recipient differently does not get past the throttle: one with no `0x` prefix fails the signer comparison and gets 401, and upper or lower case reduces to the same key. If the smart-account lookup fails, the request is refused (401). The cancel, faucet and order messages each hash a different type name, so a signature made for one can't be used as another. The existing tests that use the faucet or cancel now sign their requests, and no test was weakened. Nothing in the change is irreversible: it only narrows who can call these two endpoints.",
+      "findings": []
+    }
+  ]
+}
