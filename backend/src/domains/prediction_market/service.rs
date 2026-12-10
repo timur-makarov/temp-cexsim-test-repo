@@ -8,7 +8,8 @@ use uuid::Uuid;
 use super::blockchain::BlockchainClient;
 use super::dto::{
     CancelPredictionOrderRequest, CreateMarketGroupRequest, CreatePredictionMarketRequest,
-    DeployAccountResponse, EIP712OrderPayload, FaucetOutcome, FaucetRequest, FaucetResponse, MarketGroupResponse, PlacePredictionOrderRequest, PredictionMarketResponse,
+    DeployAccountResponse, EIP712OrderPayload, FaucetOutcome, FaucetRequest, FaucetResponse,
+    MarketGroupResponse, PlacePredictionOrderRequest, PredictionMarketResponse,
     PredictionOrderBookDepth, RedeemPositionsRequest, RedeemPositionsResponse,
     ResolveMarketRequest, UserBalancesResponse,
 };
@@ -160,7 +161,9 @@ impl PredictionMarketService {
     ) -> Result<MarketGroupResponse, AppError> {
         let title = req.title.trim().to_string();
         if title.is_empty() {
-            return Err(AppError::BadRequest("Market group title cannot be empty".to_string()));
+            return Err(AppError::BadRequest(
+                "Market group title cannot be empty".to_string(),
+            ));
         }
 
         let category = if req.category.trim().is_empty() {
@@ -681,7 +684,9 @@ impl PredictionMarketService {
     ) -> Result<DeployAccountResponse, AppError> {
         let owner_clean = owner.trim();
         if owner_clean.is_empty() {
-            return Err(AppError::BadRequest("Owner address is required".to_string()));
+            return Err(AppError::BadRequest(
+                "Owner address is required".to_string(),
+            ));
         }
 
         if self.account_factory_address.is_empty() {
@@ -810,7 +815,11 @@ impl PredictionMarketService {
         }
     }
 
-    async fn mint_from_faucet(&self, recipient: &str, amount: u64) -> Result<FaucetResponse, AppError> {
+    async fn mint_from_faucet(
+        &self,
+        recipient: &str,
+        amount: u64,
+    ) -> Result<FaucetResponse, AppError> {
         // If account factory is configured, ensure account is deployed if recipient is not deployed
         if !self.account_factory_address.is_empty() {
             let is_deployed = self.blockchain.is_contract_deployed(recipient).await;
@@ -892,8 +901,9 @@ impl PredictionMarketService {
             signature: order.signature.clone(),
         };
         let order_signer =
-            recover_order_signer(&order_payload, &self.verifying_contract, self.chain_id)
-                .map_err(|e| AppError::Internal(format!("Stored order signature unusable: {}", e)))?;
+            recover_order_signer(&order_payload, &self.verifying_contract, self.chain_id).map_err(
+                |e| AppError::Internal(format!("Stored order signature unusable: {}", e)),
+            )?;
         let cancel_signer = recover_cancel_order_signer(
             &id.to_string(),
             deadline,

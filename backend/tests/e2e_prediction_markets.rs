@@ -46,7 +46,11 @@ impl TestAccount {
     }
 
     /// Faucet body for this account as recipient, signed by its own key.
-    fn faucet_body(&self, amount: u64, anvil: &testkit::anvil::AnvilTestServer) -> serde_json::Value {
+    fn faucet_body(
+        &self,
+        amount: u64,
+        anvil: &testkit::anvil::AnvilTestServer,
+    ) -> serde_json::Value {
         let deadline = auth_deadline();
         let signature = sign_faucet_request(
             &self.address,
@@ -83,7 +87,11 @@ impl TestAccount {
         json!({ "deadline": deadline, "signature": signature })
     }
 
-    fn cancel_body(&self, order_id: &str, anvil: &testkit::anvil::AnvilTestServer) -> serde_json::Value {
+    fn cancel_body(
+        &self,
+        order_id: &str,
+        anvil: &testkit::anvil::AnvilTestServer,
+    ) -> serde_json::Value {
         self.cancel_body_with_deadline(order_id, auth_deadline(), anvil)
     }
 }
@@ -1175,12 +1183,7 @@ async fn test_market_group_full_trading_and_settlement_lifecycle() {
     let user_d = TestAccount::new_random();
 
     // 1. Fund users with 1,000 MakarCoins on-chain
-    for u in [
-        &user_a,
-        &user_b,
-        &user_c,
-        &user_d,
-    ] {
+    for u in [&user_a, &user_b, &user_c, &user_d] {
         let res = client
             .post(format!("{}/api/v1/prediction-markets/faucet", base_url))
             .json(&u.faucet_body(1000, &anvil))
@@ -1431,11 +1434,7 @@ async fn test_secondary_market_direct_match_and_outcome_balance_guard() {
     let user_unheld = TestAccount::new_random();
     let user_buyer = TestAccount::new_random();
 
-    for u in [
-        &user_seller,
-        &user_minter,
-        &user_buyer,
-    ] {
+    for u in [&user_seller, &user_minter, &user_buyer] {
         let _ = client
             .post(format!("{}/api/v1/prediction-markets/faucet", base_url))
             .json(&u.faucet_body(1000, &anvil))
@@ -2140,7 +2139,12 @@ async fn test_cancel_and_faucet_require_owner_signature() {
             req = req.json(&body);
         }
         let res = req.send().await.unwrap();
-        assert_eq!(res.status(), StatusCode::UNAUTHORIZED, "cancel with {}", what);
+        assert_eq!(
+            res.status(),
+            StatusCode::UNAUTHORIZED,
+            "cancel with {}",
+            what
+        );
         assert_eq!(
             order_state(&client, &base_url, &owner.address, &order_id, yes_token_id).await,
             ("OPEN".to_string(), 1),
@@ -2192,9 +2196,19 @@ async fn test_cancel_and_faucet_require_owner_signature() {
         ("a signature over another amount", amount_changed),
     ] {
         let res = client.post(&faucet_url).json(&body).send().await.unwrap();
-        assert_eq!(res.status(), StatusCode::UNAUTHORIZED, "faucet with {}", what);
+        assert_eq!(
+            res.status(),
+            StatusCode::UNAUTHORIZED,
+            "faucet with {}",
+            what
+        );
         tokio::time::sleep(Duration::from_millis(50)).await;
-        assert_eq!(balance().await, 0.0, "nothing minted for faucet with {}", what);
+        assert_eq!(
+            balance().await,
+            0.0,
+            "nothing minted for faucet with {}",
+            what
+        );
     }
 
     let res = client
@@ -2220,12 +2234,19 @@ async fn test_cancel_and_faucet_require_owner_signature() {
         .unwrap();
     assert_eq!(res.status(), StatusCode::TOO_MANY_REQUESTS);
     tokio::time::sleep(Duration::from_millis(50)).await;
-    assert_eq!(balance().await, 1000.0, "second mint within 60 s must not mint");
+    assert_eq!(
+        balance().await,
+        1000.0,
+        "second mint within 60 s must not mint"
+    );
 
     // The frontend mints to the SimpleAccount its wallet key owns: the owner's signature counts
     // for that account, and a stranger's does not.
     let deploy: serde_json::Value = client
-        .post(format!("{}/api/v1/prediction-markets/account/deploy", base_url))
+        .post(format!(
+            "{}/api/v1/prediction-markets/account/deploy",
+            base_url
+        ))
         .json(&json!({ "owner": recipient.address }))
         .send()
         .await
