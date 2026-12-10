@@ -19,8 +19,6 @@ pub struct TestApp {
     _db_path: String,
 }
 
-// Kept: each e2e test binary compiles this module and calls a different subset of these helpers.
-#[allow(dead_code)]
 impl TestApp {
     pub async fn spawn() -> Self {
         let db_name = format!("test_market_{}.db", Uuid::new_v4());

@@ -1,4 +1,4 @@
-mod testkit;
+pub mod testkit;
 
 use axum::http::StatusCode;
 use futures_util::StreamExt;
