@@ -399,7 +399,8 @@ pub fn recover_cancel_order_signer(
     Ok(recover_signer_address(&digest, signature)?.to_lowercase())
 }
 
-/// Address (lowercase 0x hex) that signed a `FaucetRequest` message.
+/// Address (lowercase 0x hex) that signed a `FaucetRequest` message. The caller compares it with the recipient, or with
+/// the owner of the recipient's SimpleAccount.
 pub fn recover_faucet_request_signer(
     recipient: &str,
     amount: u64,
