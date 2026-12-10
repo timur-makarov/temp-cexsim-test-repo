@@ -171,6 +171,35 @@ pub struct PredictionOrderBookDepth {
 pub struct FaucetRequest {
     pub recipient: String,
     pub amount: Option<u64>,
+    /// EIP-712 signature over `FaucetRequest(address recipient,uint256 amount,uint256 deadline)`
+    /// by the recipient's key (or by the owner key of the recipient's SimpleAccount).
+    #[serde(default)]
+    pub signature: Option<String>,
+    /// Unix seconds; must be in the future and at most 10 minutes ahead.
+    #[serde(default)]
+    pub deadline: Option<u64>,
+}
+
+/// Body of `POST /api/v1/prediction-markets/orders/{id}/cancel`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CancelPredictionOrderRequest {
+    /// EIP-712 signature over `CancelOrder(string orderId,uint256 deadline)` by the key that
+    /// signed the order.
+    #[serde(default)]
+    pub signature: Option<String>,
+    /// Unix seconds; must be in the future and at most 10 minutes ahead.
+    #[serde(default)]
+    pub deadline: Option<u64>,
+}
+
+/// What a faucet request came to.
+#[derive(Debug, Clone)]
+pub enum FaucetOutcome {
+    Minted(FaucetResponse),
+    /// The recipient already got a mint within the last minute.
+    RateLimited {
+        retry_after_secs: u64,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

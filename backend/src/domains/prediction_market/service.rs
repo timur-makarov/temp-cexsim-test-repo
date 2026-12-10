@@ -1,19 +1,23 @@
 use chrono::Utc;
+use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use tracing::info;
 use uuid::Uuid;
 
 use super::blockchain::BlockchainClient;
 use super::dto::{
-    CreateMarketGroupRequest, CreatePredictionMarketRequest, DeployAccountResponse, FaucetRequest,
-    FaucetResponse, MarketGroupResponse, PlacePredictionOrderRequest, PredictionMarketResponse,
+    CancelPredictionOrderRequest, CreateMarketGroupRequest, CreatePredictionMarketRequest,
+    DeployAccountResponse, EIP712OrderPayload, FaucetOutcome, FaucetRequest, FaucetResponse,
+    MarketGroupResponse, PlacePredictionOrderRequest, PredictionMarketResponse,
     PredictionOrderBookDepth, RedeemPositionsRequest, RedeemPositionsResponse,
     ResolveMarketRequest, UserBalancesResponse,
 };
 use super::eip712::{
-    bytes32_to_hex, derive_collection_id, derive_condition_id, derive_position_id, parse_address,
-    parse_bytes32, verify_order_signature,
+    auth_deadline_is_valid, bytes32_to_hex, derive_collection_id, derive_condition_id,
+    derive_position_id, parse_address, parse_bytes32, recover_cancel_order_signer,
+    recover_faucet_request_signer, recover_order_signer, verify_order_signature,
 };
 use super::model::{
     MarketGroup, MarketGroupCandidate, MarketStatus, OrderSide, OrderStatus, Outcome,
@@ -35,6 +39,15 @@ pub struct PredictionMarketService {
     test_oracle_address: String,
     account_factory_address: String,
     chain_id: u64,
+    /// Last faucet mint per recipient (lowercase address), for the one-per-minute rule.
+    faucet_last_mint: Arc<Mutex<HashMap<String, Instant>>>,
+}
+
+/// A recipient gets at most one faucet mint in this window.
+const FAUCET_COOLDOWN: Duration = Duration::from_mins(1);
+
+fn unix_now() -> u64 {
+    u64::try_from(Utc::now().timestamp()).unwrap_or(0)
 }
 
 impl PredictionMarketService {
@@ -59,6 +72,7 @@ impl PredictionMarketService {
             test_oracle_address,
             account_factory_address,
             chain_id,
+            faucet_last_mint: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -148,7 +162,9 @@ impl PredictionMarketService {
     ) -> Result<MarketGroupResponse, AppError> {
         let title = req.title.trim().to_string();
         if title.is_empty() {
-            return Err(AppError::BadRequest("Market group title cannot be empty".to_string()));
+            return Err(AppError::BadRequest(
+                "Market group title cannot be empty".to_string(),
+            ));
         }
 
         let category = if req.category.trim().is_empty() {
@@ -669,7 +685,9 @@ impl PredictionMarketService {
     ) -> Result<DeployAccountResponse, AppError> {
         let owner_clean = owner.trim();
         if owner_clean.is_empty() {
-            return Err(AppError::BadRequest("Owner address is required".to_string()));
+            return Err(AppError::BadRequest(
+                "Owner address is required".to_string(),
+            ));
         }
 
         if self.account_factory_address.is_empty() {
@@ -706,7 +724,27 @@ impl PredictionMarketService {
         })
     }
 
-    pub async fn request_faucet(&self, req: FaucetRequest) -> Result<FaucetResponse, AppError> {
+    /// Whether `signer` may act for `recipient`: it is the recipient itself, or the owner of the
+    /// recipient's SimpleAccount (the frontend mints to the smart account its wallet key owns).
+    async fn signer_controls_address(&self, signer: &str, recipient: &str) -> bool {
+        let recipient = recipient.trim().to_lowercase();
+        if signer == recipient {
+            return true;
+        }
+        if self.account_factory_address.is_empty() {
+            return false;
+        }
+        match self
+            .blockchain
+            .compute_account_address(&self.account_factory_address, signer)
+            .await
+        {
+            Ok(account) => account.to_lowercase() == recipient,
+            Err(_) => false,
+        }
+    }
+
+    pub async fn request_faucet(&self, req: FaucetRequest) -> Result<FaucetOutcome, AppError> {
         let recipient = req.recipient.trim();
         if recipient.is_empty() {
             return Err(AppError::BadRequest(
@@ -720,7 +758,69 @@ impl PredictionMarketService {
                 "Faucet amount must be between 1 and 100,000 MKR".to_string(),
             ));
         }
+        parse_address(recipient)?;
 
+        // The recipient's key must sign FaucetRequest(recipient, amount, deadline).
+        let (signature, deadline) = match (req.signature.as_deref(), req.deadline) {
+            (Some(sig), Some(deadline)) if !sig.trim().is_empty() => (sig, deadline),
+            _ => {
+                return Err(AppError::Unauthorized(
+                    "Faucet request must carry an EIP-712 signature and deadline".to_string(),
+                ))
+            }
+        };
+        if !auth_deadline_is_valid(deadline, unix_now()) {
+            return Err(AppError::Unauthorized(
+                "Faucet signature deadline is expired or more than 10 minutes ahead".to_string(),
+            ));
+        }
+        let signer = recover_faucet_request_signer(
+            recipient,
+            amount,
+            deadline,
+            signature,
+            &self.verifying_contract,
+            self.chain_id,
+        )
+        .map_err(|_| AppError::Unauthorized("Invalid faucet signature".to_string()))?;
+        if !self.signer_controls_address(&signer, recipient).await {
+            return Err(AppError::Unauthorized(
+                "Faucet request must be signed by the recipient's key".to_string(),
+            ));
+        }
+
+        // One mint per recipient per minute: reserve the slot now, release it if the mint fails.
+        let key = recipient.to_lowercase();
+        let now = Instant::now();
+        {
+            let mut last = self.faucet_last_mint.lock();
+            last.retain(|_, t| now.duration_since(*t) < FAUCET_COOLDOWN);
+            if let Some(t) = last.get(&key) {
+                let left = FAUCET_COOLDOWN.saturating_sub(now.duration_since(*t));
+                return Ok(FaucetOutcome::RateLimited {
+                    retry_after_secs: left.as_secs().max(1),
+                });
+            }
+            last.insert(key.clone(), now);
+        }
+
+        match self.mint_from_faucet(recipient, amount).await {
+            Ok(res) => Ok(FaucetOutcome::Minted(res)),
+            Err(e) => {
+                let mut last = self.faucet_last_mint.lock();
+                if last.get(&key) == Some(&now) {
+                    last.remove(&key);
+                }
+                Err(e)
+            }
+        }
+    }
+
+    async fn mint_from_faucet(
+        &self,
+        recipient: &str,
+        amount: u64,
+    ) -> Result<FaucetResponse, AppError> {
         // If account factory is configured, ensure account is deployed if recipient is not deployed
         if !self.account_factory_address.is_empty() {
             let is_deployed = self.blockchain.is_contract_deployed(recipient).await;
@@ -762,10 +862,64 @@ impl PredictionMarketService {
         self.repo.list_user_trades(user_address, limit).await
     }
 
-    pub async fn cancel_order(&self, id: &Uuid) -> Result<(), AppError> {
-        if let Some(order) = self.repo.get_order_by_id(id).await? {
-            self.orderbook.cancel_order(&order.token_id, id);
+    /// Cancel an order. The request must carry a `CancelOrder(orderId, deadline)` signature by
+    /// the same key that signed the order; otherwise 401 and the order is left untouched.
+    pub async fn cancel_order(
+        &self,
+        id: &Uuid,
+        req: &CancelPredictionOrderRequest,
+    ) -> Result<(), AppError> {
+        let (signature, deadline) = match (req.signature.as_deref(), req.deadline) {
+            (Some(sig), Some(deadline)) if !sig.trim().is_empty() => (sig, deadline),
+            _ => {
+                return Err(AppError::Unauthorized(
+                    "Cancel must carry an EIP-712 signature and deadline".to_string(),
+                ))
+            }
+        };
+        if !auth_deadline_is_valid(deadline, unix_now()) {
+            return Err(AppError::Unauthorized(
+                "Cancel signature deadline is expired or more than 10 minutes ahead".to_string(),
+            ));
         }
+
+        let order = self
+            .repo
+            .get_order_by_id(id)
+            .await?
+            .ok_or_else(|| AppError::NotFound(format!("Order {} not found", id)))?;
+
+        let order_payload = EIP712OrderPayload {
+            maker: order.maker.clone(),
+            taker: order.taker.clone(),
+            token_id: order.token_id.clone(),
+            maker_amount: order.maker_amount.clone(),
+            taker_amount: order.taker_amount.clone(),
+            side: order.side,
+            fee_rate_bps: order.fee_rate_bps,
+            nonce: order.nonce,
+            expiration: order.expiration,
+            signature: order.signature.clone(),
+        };
+        let order_signer =
+            recover_order_signer(&order_payload, &self.verifying_contract, self.chain_id).map_err(
+                |e| AppError::Internal(format!("Stored order signature unusable: {}", e)),
+            )?;
+        let cancel_signer = recover_cancel_order_signer(
+            &id.to_string(),
+            deadline,
+            signature,
+            &self.verifying_contract,
+            self.chain_id,
+        )
+        .map_err(|_| AppError::Unauthorized("Invalid cancel signature".to_string()))?;
+        if cancel_signer != order_signer {
+            return Err(AppError::Unauthorized(
+                "Cancel must be signed by the key that signed the order".to_string(),
+            ));
+        }
+
+        self.orderbook.cancel_order(&order.token_id, id);
         self.repo.cancel_order(id).await
     }
 }

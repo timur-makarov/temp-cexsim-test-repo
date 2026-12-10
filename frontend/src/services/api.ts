@@ -257,6 +257,15 @@ export interface ContractAddressesDTO {
 
 const API_BASE = '/api/v1';
 
+/** The message of a failed response's `ErrorResponse` body (`error`), or `fallback`. */
+async function errorMessage(res: Response, fallback: string): Promise<string> {
+  const body: unknown = await res.json().catch(() => null);
+  if (body === null || typeof body !== 'object') return fallback;
+  if ('error' in body && typeof body.error === 'string' && body.error !== '') return body.error;
+  if ('message' in body && typeof body.message === 'string' && body.message !== '') return body.message;
+  return fallback;
+}
+
 export const api = {
   async getContractAddresses(): Promise<ContractAddressesDTO> {
     const res = await fetch(`${API_BASE}/prediction-markets/addresses`);
@@ -363,24 +372,39 @@ export const api = {
     return res.json();
   },
 
-  async cancelPredictionOrder(orderId: string): Promise<void> {
+  /**
+   * Cancel a prediction order. `signature` is the EIP-712 `CancelOrder(string orderId,uint256 deadline)`
+   * signature by the key that signed the order.
+   */
+  async cancelPredictionOrder(orderId: string, signature: string, deadline: number): Promise<void> {
     const res = await fetch(`${API_BASE}/prediction-markets/orders/${encodeURIComponent(orderId)}/cancel`, {
       method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ signature, deadline }),
     });
     if (!res.ok) {
-      throw new Error(`Failed to cancel prediction order`);
+      throw new Error(await errorMessage(res, 'Failed to cancel prediction order'));
     }
   },
 
-  async requestFaucet(recipient: string, amount?: number): Promise<FaucetResponseDTO> {
+  /**
+   * Request faucet MakarCoins. `signature` is the EIP-712
+   * `FaucetRequest(address recipient,uint256 amount,uint256 deadline)` signature by the recipient's
+   * key (or the owner key of the recipient smart account). One mint per recipient per minute.
+   */
+  async requestFaucet(
+    recipient: string,
+    amount: number,
+    signature: string,
+    deadline: number
+  ): Promise<FaucetResponseDTO> {
     const res = await fetch(`${API_BASE}/prediction-markets/faucet`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ recipient, amount }),
+      body: JSON.stringify({ recipient, amount, signature, deadline }),
     });
     if (!res.ok) {
-      const err = await res.json().catch(() => ({ message: res.statusText }));
-      throw new Error(err.message || 'Failed to request faucet tokens');
+      throw new Error(await errorMessage(res, res.statusText || 'Failed to request faucet tokens'));
     }
     return res.json();
   },

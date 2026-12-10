@@ -313,14 +313,224 @@ pub fn sign_order_payload(
     let domain_separator = compute_domain_separator(chain_id, contract_bytes);
     let struct_hash = compute_order_struct_hash(order)?;
     let digest = compute_eip712_digest(domain_separator, struct_hash);
+    sign_digest(&digest, signing_key)
+}
 
+/// Longest a `CancelOrder` / `FaucetRequest` deadline may lie in the future, in seconds.
+pub const MAX_AUTH_DEADLINE_SECS: u64 = 600;
+
+/// A signed request's deadline is valid when it is after `now` and at most
+/// `MAX_AUTH_DEADLINE_SECS` ahead of it (both unix seconds).
+pub fn auth_deadline_is_valid(deadline: u64, now: u64) -> bool {
+    deadline > now && deadline <= now.saturating_add(MAX_AUTH_DEADLINE_SECS)
+}
+
+fn u64_word(v: u64) -> [u8; 32] {
+    let mut w = [0u8; 32];
+    w[24..].copy_from_slice(&v.to_be_bytes());
+    w
+}
+
+/// structHash of `CancelOrder(string orderId,uint256 deadline)`
+pub fn compute_cancel_order_struct_hash(order_id: &str, deadline: u64) -> [u8; 32] {
+    let typehash = keccak256(b"CancelOrder(string orderId,uint256 deadline)");
+    let mut buf = Vec::with_capacity(32 * 3);
+    buf.extend_from_slice(&typehash);
+    buf.extend_from_slice(&keccak256(order_id.as_bytes()));
+    buf.extend_from_slice(&u64_word(deadline));
+    keccak256(&buf)
+}
+
+/// structHash of `FaucetRequest(address recipient,uint256 amount,uint256 deadline)`
+pub fn compute_faucet_request_struct_hash(
+    recipient: &str,
+    amount: u64,
+    deadline: u64,
+) -> Result<[u8; 32], AppError> {
+    let typehash = keccak256(b"FaucetRequest(address recipient,uint256 amount,uint256 deadline)");
+    let recipient_addr = parse_address(recipient)?;
+    let mut recipient_word = [0u8; 32];
+    recipient_word[12..].copy_from_slice(&recipient_addr);
+    let mut buf = Vec::with_capacity(32 * 4);
+    buf.extend_from_slice(&typehash);
+    buf.extend_from_slice(&recipient_word);
+    buf.extend_from_slice(&u64_word(amount));
+    buf.extend_from_slice(&u64_word(deadline));
+    Ok(keccak256(&buf))
+}
+
+fn exchange_digest(
+    verifying_contract: &str,
+    chain_id: u64,
+    struct_hash: [u8; 32],
+) -> Result<[u8; 32], AppError> {
+    let contract_bytes = parse_address(verifying_contract)?;
+    let domain_separator = compute_domain_separator(chain_id, contract_bytes);
+    Ok(compute_eip712_digest(domain_separator, struct_hash))
+}
+
+/// Address (lowercase 0x hex) whose key produced the order's signature.
+pub fn recover_order_signer(
+    order: &EIP712OrderPayload,
+    verifying_contract: &str,
+    chain_id: u64,
+) -> Result<String, AppError> {
+    let digest = exchange_digest(
+        verifying_contract,
+        chain_id,
+        compute_order_struct_hash(order)?,
+    )?;
+    Ok(recover_signer_address(&digest, &order.signature)?.to_lowercase())
+}
+
+/// Address (lowercase 0x hex) that signed a `CancelOrder` message.
+pub fn recover_cancel_order_signer(
+    order_id: &str,
+    deadline: u64,
+    signature: &str,
+    verifying_contract: &str,
+    chain_id: u64,
+) -> Result<String, AppError> {
+    let digest = exchange_digest(
+        verifying_contract,
+        chain_id,
+        compute_cancel_order_struct_hash(order_id, deadline),
+    )?;
+    Ok(recover_signer_address(&digest, signature)?.to_lowercase())
+}
+
+/// Address (lowercase 0x hex) that signed a `FaucetRequest` message. The caller compares it with the recipient, or with
+/// the owner of the recipient's SimpleAccount.
+pub fn recover_faucet_request_signer(
+    recipient: &str,
+    amount: u64,
+    deadline: u64,
+    signature: &str,
+    verifying_contract: &str,
+    chain_id: u64,
+) -> Result<String, AppError> {
+    let digest = exchange_digest(
+        verifying_contract,
+        chain_id,
+        compute_faucet_request_struct_hash(recipient, amount, deadline)?,
+    )?;
+    Ok(recover_signer_address(&digest, signature)?.to_lowercase())
+}
+
+fn sign_digest(
+    digest: &[u8; 32],
+    signing_key: &k256::ecdsa::SigningKey,
+) -> Result<String, AppError> {
     let (sig, recid) = signing_key
-        .sign_prehash_recoverable(&digest)
+        .sign_prehash_recoverable(digest)
         .map_err(|e| AppError::Internal(format!("Failed to sign EIP-712 digest: {}", e)))?;
-
     let mut sig_bytes = [0u8; 65];
     sig_bytes[0..64].copy_from_slice(&sig.to_bytes());
     sig_bytes[64] = recid.to_byte() + 27;
-
     Ok(format!("0x{}", hex::encode(sig_bytes)))
+}
+
+/// Sign a `CancelOrder` message (used by tests and tooling).
+pub fn sign_cancel_order(
+    order_id: &str,
+    deadline: u64,
+    verifying_contract: &str,
+    chain_id: u64,
+    signing_key: &k256::ecdsa::SigningKey,
+) -> Result<String, AppError> {
+    let digest = exchange_digest(
+        verifying_contract,
+        chain_id,
+        compute_cancel_order_struct_hash(order_id, deadline),
+    )?;
+    sign_digest(&digest, signing_key)
+}
+
+/// Sign a `FaucetRequest` message (used by tests and tooling).
+pub fn sign_faucet_request(
+    recipient: &str,
+    amount: u64,
+    deadline: u64,
+    verifying_contract: &str,
+    chain_id: u64,
+    signing_key: &k256::ecdsa::SigningKey,
+) -> Result<String, AppError> {
+    let digest = exchange_digest(
+        verifying_contract,
+        chain_id,
+        compute_faucet_request_struct_hash(recipient, amount, deadline)?,
+    )?;
+    sign_digest(&digest, signing_key)
+}
+
+#[cfg(test)]
+mod auth_message_tests {
+    use super::*;
+
+    /// Signatures made by viem's `signTypedData` (the frontend wallet) with key 0x07..07 recover
+    /// to that key's address here, so both sides hash `CancelOrder` and `FaucetRequest` alike.
+    #[test]
+    fn viem_signatures_recover() {
+        let contract = "0x5FbDB2315678afecb367f032d93F642f64180aa3";
+        let expected = "0x4a62316623ad457f02cdc5d997ded67a383ec569";
+        let cancel_sig = "0x3cb33883583e8390ec5735495af2da30da984958dc7684145493918b1abd53be6cf8b99e13b4b9dbd05f25d1564f0de70761151291cce3ae22b3a7a3521e90691c";
+        assert_eq!(
+            recover_cancel_order_signer(
+                "6f1c2e9a-0b7d-4c1e-9f3a-2d5b8e7c4a10",
+                1_700_000_000,
+                cancel_sig,
+                contract,
+                31337
+            )
+            .unwrap(),
+            expected
+        );
+        let faucet_sig = "0x61db8b1a5316d08876de142f53a1ea8640ea1497b56b0472d3ee1043e50a113f3d8573b3b496b2aa8a527d716407f0789857a41fe9a38729b88e5777f626aa4d1b";
+        assert_eq!(
+            recover_faucet_request_signer(
+                "0x00000000000000000000000000000000000000ab",
+                1000,
+                1_700_000_000,
+                faucet_sig,
+                contract,
+                31337
+            )
+            .unwrap(),
+            expected
+        );
+    }
+
+    #[test]
+    fn deadline_window() {
+        assert!(!auth_deadline_is_valid(100, 100));
+        assert!(!auth_deadline_is_valid(99, 100));
+        assert!(auth_deadline_is_valid(101, 100));
+        assert!(auth_deadline_is_valid(700, 100));
+        assert!(!auth_deadline_is_valid(701, 100));
+    }
+
+    #[test]
+    fn cancel_and_faucet_signatures_round_trip() {
+        let key = k256::ecdsa::SigningKey::from_slice(&[7u8; 32]).unwrap();
+        let addr = eth_address_from_key(&key);
+        let contract = "0x5FbDB2315678afecb367f032d93F642f64180aa3";
+        let sig = sign_cancel_order("abc", 1000, contract, 31337, &key).unwrap();
+        assert_eq!(
+            recover_cancel_order_signer("abc", 1000, &sig, contract, 31337).unwrap(),
+            addr
+        );
+        assert_ne!(
+            recover_cancel_order_signer("abd", 1000, &sig, contract, 31337).unwrap(),
+            addr
+        );
+        let sig = sign_faucet_request(&addr, 1000, 2000, contract, 31337, &key).unwrap();
+        assert_eq!(
+            recover_faucet_request_signer(&addr, 1000, 2000, &sig, contract, 31337).unwrap(),
+            addr
+        );
+        assert_ne!(
+            recover_faucet_request_signer(&addr, 1001, 2000, &sig, contract, 31337).unwrap(),
+            addr
+        );
+    }
 }

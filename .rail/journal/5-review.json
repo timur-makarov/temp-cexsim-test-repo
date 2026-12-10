@@ -1,0 +1,69 @@
+{
+  "schema": "review/v1",
+  "ticket": "5",
+  "runs": [
+    {
+      "run": 1,
+      "role": "review",
+      "patch_id": "ee5de19ca34085490b571132e67f89b85ee2db54",
+      "head": "14222fce86f2",
+      "at": "2026-12-10T01:41:19Z",
+      "model": "claude-opus-5-5",
+      "cost_usd": 0.6220186,
+      "tokens": {
+        "in": 16,
+        "out": 5353,
+        "cache_read": 356433,
+        "cache_write": 55451
+      },
+      "summary": "I found no problems that block this change or are worth fixing first. I read the diff against the code it calls: how `parse_address` parses addresses, how `verify_order_signature` checks orders, `repo.save_order` (the only place a prediction order is stored) and `repo.cancel_order`, `compute_account_address` (the `eth_call` used for smart accounts), `mint_from_faucet`, and the frontend's signing domain next to the one used for order signing. I ran the new EIP-712 unit tests (3 passed) and the whole e2e_prediction_markets suite against anvil, which starts a local chain and deploys the contracts. All 19 tests passed, including `test_cancel_and_faucet_require_owner_signature`, the test named in the Done Contract. Cancel compares two signers: the key that signed the cancel message, and the key that signed the stored order. Every stored order passed through the same recovery step when it was placed, so a valid order can't make the cancel fail with a 500. Both the signature check and the deadline check run before anything is changed. The faucet throttle has no gap between checking the per-recipient cooldown and recording the mint: both happen under one lock, and the slot is freed only if that same mint fails. Writing a recipient differently does not get past the throttle: one with no `0x` prefix fails the signer comparison and gets 401, and upper or lower case reduces to the same key. If the smart-account lookup fails, the request is refused (401). The cancel, faucet and order messages each hash a different type name, so a signature made for one can't be used as another. The existing tests that use the faucet or cancel now sign their requests, and no test was weakened. Nothing in the change is irreversible: it only narrows who can call these two endpoints.",
+      "findings": []
+    },
+    {
+      "run": 2,
+      "role": "review",
+      "patch_id": "7fdc97d2f84fdbaa4dc55bf3b125a0a2f6b1f61a",
+      "head": "17e3d6ffa3a1",
+      "at": "2026-12-10T01:50:24Z",
+      "model": "claude-opus-5-5",
+      "cost_usd": 0.7270150000000001,
+      "tokens": {
+        "in": 22,
+        "out": 9976,
+        "cache_read": 525195,
+        "cache_write": 52796
+      },
+      "summary": "I read the whole diff against the eip712, repo, blockchain and frontend signing code. I ran the new unit tests and the full e2e_prediction_markets suite against anvil: 19 tests passed, including test_cancel_and_faucet_require_owner_signature. I also signed the pinned CancelOrder and FaucetRequest messages with the frontend's viem, and the signatures matched byte for byte what the Rust code recovers. The cancel path does its checks in this order: signature and deadline, then the order is loaded, then the signer recovered from the stored order signature must equal the cancel signer. Only after all three does it touch the book or the database. The faucet path checks the signature before reserving the per-recipient slot, under a lock, and frees the slot if the mint fails. parse_address rejects a recipient written with uppercase 0X, and a recipient with no 0x prefix fails the signer check, so the 60-second rate limit can't be dodged by writing the same address another way. Every frontend caller compiles against the new api signatures, and they sign in the same domain orders already use. The only thing left is a deliberate, disclosed widening of who may sign a faucet request.",
+      "findings": [
+        {
+          "severity": "advisory",
+          "file": "backend/src/domains/prediction_market/service.rs",
+          "line": 729,
+          "claim": "The Done Contract says a faucet request must be \"signed by the recipient's key\". `signer_controls_address` also accepts a signer when `factory.getAddress(signer, 0)` equals the recipient: if key K signs FaucetRequest(recipient = K's SimpleAccount), the faucet mints to that account, and K's own address gets a separate 60-second slot of its own. The author decided this because the frontend mints to a SimpleAccount, which has no key, and wrote the reason down. It is still a rule chosen on the person's behalf beyond what the contract says, so the person should confirm it on this PERSON-tier ticket.",
+          "check": "An e2e case that pins which signers the faucet accepts for a smart-account recipient, which the new test already does, plus the person's sign-off on the rule in the ticket.",
+          "id": "F1"
+        }
+      ],
+      "kinds": [
+        {
+          "kind": "access",
+          "file": "backend/src/domains/prediction_market/service.rs",
+          "line": 729,
+          "why": "Adds the permission rule for the faucet: a recovered EIP-712 signer may mint to the recipient if the signer is the recipient or owns the recipient's SimpleAccount (checked with factory.getAddress through eth_call)."
+        },
+        {
+          "kind": "access",
+          "file": "backend/src/domains/prediction_market/service.rs",
+          "line": 867,
+          "why": "Cancelling a prediction order now needs a CancelOrder signature whose signer equals the key recovered from the order's stored signature, instead of no credentials at all."
+        },
+        {
+          "kind": "data-shape",
+          "file": "backend/src/domains/prediction_market/dto.rs",
+          "line": 171,
+          "why": "The public request formats change: the faucet now requires `signature` and `deadline` fields and the cancel endpoint now requires a JSON body, so existing API clients that send the old shape get 401."
+        }
+      ]
+    }
+  ]
+}

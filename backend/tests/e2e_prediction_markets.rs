@@ -10,7 +10,9 @@ use std::time::Duration;
 use uuid::Uuid;
 
 use market::domains::prediction_market::dto::EIP712OrderPayload;
-use market::domains::prediction_market::eip712::{eth_address_from_key, sign_order_payload};
+use market::domains::prediction_market::eip712::{
+    eth_address_from_key, sign_cancel_order, sign_faucet_request, sign_order_payload,
+};
 use market::domains::prediction_market::model::OrderSide;
 use testkit::spawn_test_server_with_anvil;
 
@@ -42,6 +44,61 @@ impl TestAccount {
     ) -> String {
         sign_order_payload(order, verifying_contract, chain_id, &self.signing_key).unwrap()
     }
+
+    /// Faucet body for this account as recipient, signed by its own key.
+    fn faucet_body(
+        &self,
+        amount: u64,
+        anvil: &testkit::anvil::AnvilTestServer,
+    ) -> serde_json::Value {
+        let deadline = auth_deadline();
+        let signature = sign_faucet_request(
+            &self.address,
+            amount,
+            deadline,
+            &anvil.addresses.ctf_exchange,
+            anvil.chain_id,
+            &self.signing_key,
+        )
+        .unwrap();
+        json!({
+            "recipient": self.address,
+            "amount": amount,
+            "deadline": deadline,
+            "signature": signature,
+        })
+    }
+
+    /// Cancel body for `order_id` with the given deadline, signed by this account's key.
+    fn cancel_body_with_deadline(
+        &self,
+        order_id: &str,
+        deadline: u64,
+        anvil: &testkit::anvil::AnvilTestServer,
+    ) -> serde_json::Value {
+        let signature = sign_cancel_order(
+            order_id,
+            deadline,
+            &anvil.addresses.ctf_exchange,
+            anvil.chain_id,
+            &self.signing_key,
+        )
+        .unwrap();
+        json!({ "deadline": deadline, "signature": signature })
+    }
+
+    fn cancel_body(
+        &self,
+        order_id: &str,
+        anvil: &testkit::anvil::AnvilTestServer,
+    ) -> serde_json::Value {
+        self.cancel_body_with_deadline(order_id, auth_deadline(), anvil)
+    }
+}
+
+/// A deadline five minutes from now, inside the server's 10-minute window.
+fn auth_deadline() -> u64 {
+    (Utc::now().timestamp() + 300) as u64
 }
 
 fn create_signed_order_payload(
@@ -161,11 +218,9 @@ async fn test_faucet_minting_endpoint() {
     let (base_url, anvil, _pool) = spawn_test_server_with_anvil().await;
     let client = Client::new();
 
-    let recipient = random_eth_address();
-    let faucet_payload = json!({
-        "recipient": recipient,
-        "amount": 1000
-    });
+    let account = TestAccount::new_random();
+    let recipient = account.address.clone();
+    let faucet_payload = account.faucet_body(1000, &anvil);
 
     let res = client
         .post(format!("{}/api/v1/prediction-markets/faucet", base_url))
@@ -233,10 +288,10 @@ async fn test_prediction_market_lifecycle() {
     let taker = TestAccount::new_random();
 
     // Fund maker and taker with MakarCoin collateral on-chain
-    for u in [&maker.address, &taker.address] {
+    for u in [&maker, &taker] {
         let res = client
             .post(format!("{}/api/v1/prediction-markets/faucet", base_url))
-            .json(&json!({ "recipient": u, "amount": 1000 }))
+            .json(&u.faucet_body(1000, &anvil))
             .send()
             .await
             .unwrap();
@@ -373,10 +428,10 @@ async fn test_cross_outcome_mint_on_match_blockchain_verification() {
     let user_no = TestAccount::new_random();
 
     // 1. Faucet mint 1000 MakarCoins to both users on-chain
-    for u in [&user_yes.address, &user_no.address] {
+    for u in [&user_yes, &user_no] {
         let res = client
             .post(format!("{}/api/v1/prediction-markets/faucet", base_url))
-            .json(&json!({ "recipient": u, "amount": 1000 }))
+            .json(&u.faucet_body(1000, &anvil))
             .send()
             .await
             .unwrap();
@@ -539,7 +594,7 @@ async fn test_user_orders_and_cancellation() {
     // Fund maker with MakarCoin collateral
     let _ = client
         .post(format!("{}/api/v1/prediction-markets/faucet", base_url))
-        .json(&json!({ "recipient": maker.address, "amount": 1000 }))
+        .json(&maker.faucet_body(1000, &anvil))
         .send()
         .await
         .unwrap();
@@ -600,6 +655,7 @@ async fn test_user_orders_and_cancellation() {
             "{}/api/v1/prediction-markets/orders/{}/cancel",
             base_url, order_id
         ))
+        .json(&maker.cancel_body(order_id, &anvil))
         .send()
         .await
         .unwrap();
@@ -629,10 +685,10 @@ async fn test_resting_order_match_fill_sync() {
     let taker = TestAccount::new_random();
 
     // Fund maker and taker with MakarCoin collateral
-    for u in [&maker.address, &taker.address] {
+    for u in [&maker, &taker] {
         let _ = client
             .post(format!("{}/api/v1/prediction-markets/faucet", base_url))
-            .json(&json!({ "recipient": u, "amount": 1000 }))
+            .json(&u.faucet_body(1000, &anvil))
             .send()
             .await
             .unwrap();
@@ -730,7 +786,7 @@ async fn test_market_group_resolution_and_flush() {
     // Fund maker with MakarCoin collateral
     let _ = client
         .post(format!("{}/api/v1/prediction-markets/faucet", base_url))
-        .json(&json!({ "recipient": maker.address, "amount": 1000 }))
+        .json(&maker.faucet_body(1000, &anvil))
         .send()
         .await
         .unwrap();
@@ -834,15 +890,13 @@ async fn test_user_balances_endpoint() {
     let (base_url, anvil, _pool) = spawn_test_server_with_anvil().await;
     let client = Client::new();
 
-    let user_addr = random_eth_address();
+    let user = TestAccount::new_random();
+    let user_addr = user.address.clone();
 
     // 1. Mint 1,000 MakarCoins to newly generated user address
     let faucet_res = client
         .post(format!("{}/api/v1/prediction-markets/faucet", base_url))
-        .json(&json!({
-            "recipient": user_addr,
-            "amount": 1000
-        }))
+        .json(&user.faucet_body(1000, &anvil))
         .send()
         .await
         .unwrap();
@@ -881,10 +935,10 @@ async fn test_cross_outcome_partial_fill_and_subsequent_sweep() {
     let user2 = TestAccount::new_random();
     let user3 = TestAccount::new_random();
 
-    for u in [&user1.address, &user2.address, &user3.address] {
+    for u in [&user1, &user2, &user3] {
         let _ = client
             .post(format!("{}/api/v1/prediction-markets/faucet", base_url))
-            .json(&json!({ "recipient": u, "amount": 1000 }))
+            .json(&u.faucet_body(1000, &anvil))
             .send()
             .await
             .unwrap();
@@ -1129,15 +1183,10 @@ async fn test_market_group_full_trading_and_settlement_lifecycle() {
     let user_d = TestAccount::new_random();
 
     // 1. Fund users with 1,000 MakarCoins on-chain
-    for u in [
-        &user_a.address,
-        &user_b.address,
-        &user_c.address,
-        &user_d.address,
-    ] {
+    for u in [&user_a, &user_b, &user_c, &user_d] {
         let res = client
             .post(format!("{}/api/v1/prediction-markets/faucet", base_url))
-            .json(&json!({ "recipient": u, "amount": 1000 }))
+            .json(&u.faucet_body(1000, &anvil))
             .send()
             .await
             .unwrap();
@@ -1385,14 +1434,10 @@ async fn test_secondary_market_direct_match_and_outcome_balance_guard() {
     let user_unheld = TestAccount::new_random();
     let user_buyer = TestAccount::new_random();
 
-    for u in [
-        &user_seller.address,
-        &user_minter.address,
-        &user_buyer.address,
-    ] {
+    for u in [&user_seller, &user_minter, &user_buyer] {
         let _ = client
             .post(format!("{}/api/v1/prediction-markets/faucet", base_url))
-            .json(&json!({ "recipient": u, "amount": 1000 }))
+            .json(&u.faucet_body(1000, &anvil))
             .send()
             .await
             .unwrap();
@@ -1564,10 +1609,10 @@ async fn test_prediction_market_user_trades_endpoint() {
     let user1 = TestAccount::new_random();
     let user2 = TestAccount::new_random();
 
-    for u in [&user1.address, &user2.address] {
+    for u in [&user1, &user2] {
         let _ = client
             .post(format!("{}/api/v1/prediction-markets/faucet", base_url))
-            .json(&json!({ "recipient": u, "amount": 1000 }))
+            .json(&u.faucet_body(1000, &anvil))
             .send()
             .await
             .unwrap();
@@ -1963,4 +2008,280 @@ async fn test_contract_addresses_endpoint() {
     let body: serde_json::Value = res.json().await.unwrap();
     assert_eq!(body["ctfExchange"], anvil.addresses.ctf_exchange);
     assert_eq!(body["testOracle"], anvil.addresses.test_oracle);
+}
+
+/// Status of `order_id` as listed for `maker`, and the number of bid levels resting on `token_id`.
+async fn order_state(
+    client: &Client,
+    base_url: &str,
+    maker: &str,
+    order_id: &str,
+    token_id: &str,
+) -> (String, usize) {
+    let orders: Vec<serde_json::Value> = client
+        .get(format!(
+            "{}/api/v1/prediction-markets/users/{}/orders",
+            base_url, maker
+        ))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let status = orders
+        .iter()
+        .find(|o| o["id"] == order_id)
+        .map(|o| o["status"].as_str().unwrap().to_string())
+        .expect("order is listed for its maker");
+    let book: serde_json::Value = client
+        .get(format!(
+            "{}/api/v1/prediction-markets/{}/orderbook",
+            base_url, token_id
+        ))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    (status, book["bids"].as_array().unwrap().len())
+}
+
+#[tokio::test]
+async fn test_cancel_and_faucet_require_owner_signature() {
+    let (base_url, anvil, _pool) = spawn_test_server_with_anvil().await;
+    let client = Client::new();
+
+    let owner = TestAccount::new_random();
+    let stranger = TestAccount::new_random();
+
+    // Fund the owner (signed by its own key) and place a resting order.
+    let res = client
+        .post(format!("{}/api/v1/prediction-markets/faucet", base_url))
+        .json(&owner.faucet_body(1000, &anvil))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    wait_for_erc20_balance(
+        &anvil.blockchain_client,
+        &anvil.addresses.makar_coin,
+        &owner.address,
+        1000.0,
+    )
+    .await;
+
+    let question_id = format!("0x{}", hex::encode(Uuid::new_v4().as_bytes()));
+    let market: serde_json::Value = client
+        .post(format!("{}/api/v1/prediction-markets", base_url))
+        .json(&json!({
+            "title": "Signed cancel market",
+            "category": "Testing",
+            "description": "Cancelling needs the order signer's signature",
+            "oracle_address": anvil.addresses.test_oracle,
+            "question_id": question_id,
+            "end_date": Utc::now().to_rfc3339()
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let market_id = market["id"].as_str().unwrap();
+    let yes_token_id = market["yes_token_id"].as_str().unwrap();
+
+    let res = client
+        .post(format!("{}/api/v1/prediction-markets/orders", base_url))
+        .json(&json!({
+            "market_id": market_id,
+            "price_bps": 40,
+            "quantity": 100,
+            "order": create_signed_order_payload(&owner, yes_token_id, OrderSide::Buy, 40, 100, 777, &anvil.addresses.ctf_exchange, anvil.chain_id)
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::CREATED);
+    let order: serde_json::Value = res.json().await.unwrap();
+    let order_id = order["id"].as_str().unwrap().to_string();
+    assert_eq!(
+        order_state(&client, &base_url, &owner.address, &order_id, yes_token_id).await,
+        ("OPEN".to_string(), 1)
+    );
+
+    let cancel_url = format!(
+        "{}/api/v1/prediction-markets/orders/{}/cancel",
+        base_url, order_id
+    );
+    let now = Utc::now().timestamp() as u64;
+    let rejected_cancels = [
+        ("no body", None),
+        ("no signature", Some(json!({ "deadline": auth_deadline() }))),
+        ("another key", Some(stranger.cancel_body(&order_id, &anvil))),
+        (
+            "expired deadline",
+            Some(owner.cancel_body_with_deadline(&order_id, now - 1, &anvil)),
+        ),
+        (
+            "deadline over 10 minutes ahead",
+            Some(owner.cancel_body_with_deadline(&order_id, now + 3600, &anvil)),
+        ),
+        (
+            "signature for another order id",
+            Some(owner.cancel_body(&Uuid::new_v4().to_string(), &anvil)),
+        ),
+    ];
+    for (what, body) in rejected_cancels {
+        let mut req = client.post(&cancel_url);
+        if let Some(body) = body {
+            req = req.json(&body);
+        }
+        let res = req.send().await.unwrap();
+        assert_eq!(
+            res.status(),
+            StatusCode::UNAUTHORIZED,
+            "cancel with {}",
+            what
+        );
+        assert_eq!(
+            order_state(&client, &base_url, &owner.address, &order_id, yes_token_id).await,
+            ("OPEN".to_string(), 1),
+            "order must stay open after cancel with {}",
+            what
+        );
+    }
+
+    let res = client
+        .post(&cancel_url)
+        .json(&owner.cancel_body(&order_id, &anvil))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(
+        order_state(&client, &base_url, &owner.address, &order_id, yes_token_id).await,
+        ("CANCELLED".to_string(), 0)
+    );
+
+    // Faucet: only the recipient's own signature mints.
+    let recipient = TestAccount::new_random();
+    let faucet_url = format!("{}/api/v1/prediction-markets/faucet", base_url);
+    let balance = || async {
+        anvil
+            .blockchain_client
+            .get_erc20_balance(&anvil.addresses.makar_coin, &recipient.address)
+            .await
+    };
+
+    let unsigned = json!({ "recipient": recipient.address, "amount": 1000 });
+    let mut by_stranger = recipient.faucet_body(1000, &anvil);
+    let stranger_sig = sign_faucet_request(
+        &recipient.address,
+        1000,
+        by_stranger["deadline"].as_u64().unwrap(),
+        &anvil.addresses.ctf_exchange,
+        anvil.chain_id,
+        &stranger.signing_key,
+    )
+    .unwrap();
+    by_stranger["signature"] = json!(stranger_sig);
+    let mut amount_changed = recipient.faucet_body(1000, &anvil);
+    amount_changed["amount"] = json!(100_000);
+
+    for (what, body) in [
+        ("no signature", unsigned),
+        ("another key", by_stranger),
+        ("a signature over another amount", amount_changed),
+    ] {
+        let res = client.post(&faucet_url).json(&body).send().await.unwrap();
+        assert_eq!(
+            res.status(),
+            StatusCode::UNAUTHORIZED,
+            "faucet with {}",
+            what
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(
+            balance().await,
+            0.0,
+            "nothing minted for faucet with {}",
+            what
+        );
+    }
+
+    let res = client
+        .post(&faucet_url)
+        .json(&recipient.faucet_body(1000, &anvil))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    wait_for_erc20_balance(
+        &anvil.blockchain_client,
+        &anvil.addresses.makar_coin,
+        &recipient.address,
+        1000.0,
+    )
+    .await;
+
+    let res = client
+        .post(&faucet_url)
+        .json(&recipient.faucet_body(1000, &anvil))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::TOO_MANY_REQUESTS);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(
+        balance().await,
+        1000.0,
+        "second mint within 60 s must not mint"
+    );
+
+    // The frontend mints to the SimpleAccount its wallet key owns: the owner's signature counts
+    // for that account, and a stranger's does not.
+    let deploy: serde_json::Value = client
+        .post(format!(
+            "{}/api/v1/prediction-markets/account/deploy",
+            base_url
+        ))
+        .json(&json!({ "owner": recipient.address }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let smart_account = deploy["account"].as_str().unwrap().to_string();
+    let deadline = auth_deadline();
+    let sign_for_account = |key: &SigningKey| {
+        sign_faucet_request(
+            &smart_account,
+            500,
+            deadline,
+            &anvil.addresses.ctf_exchange,
+            anvil.chain_id,
+            key,
+        )
+        .unwrap()
+    };
+    for (key, expected) in [
+        (&stranger.signing_key, StatusCode::UNAUTHORIZED),
+        (&recipient.signing_key, StatusCode::OK),
+    ] {
+        let res = client
+            .post(&faucet_url)
+            .json(&json!({
+                "recipient": smart_account,
+                "amount": 500,
+                "deadline": deadline,
+                "signature": sign_for_account(key),
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), expected);
+    }
 }
