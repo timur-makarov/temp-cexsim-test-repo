@@ -1,0 +1,41 @@
+{
+  "schema": "review/v1",
+  "ticket": "6",
+  "runs": [
+    {
+      "run": 1,
+      "role": "review",
+      "patch_id": "2d566329380e842246fce9865298057bdf411a24",
+      "head": "b259ea3eac12",
+      "at": "2026-12-10T03:43:02Z",
+      "model": "claude-opus-5-5",
+      "cost_usd": 0.5692656,
+      "tokens": {
+        "in": 20,
+        "out": 6984,
+        "cache_read": 351288,
+        "cache_write": 44906
+      },
+      "summary": "I ran the Done Contract check: `cargo fmt --all --check` and `cargo clippy --locked --workspace --all-targets -- -D warnings` both pass. The full backend `cargo test` also passes, including the 19 anvil-backed prediction-market e2e tests. I checked the main changes by hand. On the base branch, every `create_signed_order_payload` call passed `&anvil.addresses.ctf_exchange, anvil.chain_id`, so passing `&anvil` signs exactly what it signed before. The new `--duration` match guard falls through to `_ => {}` and still does nothing. Nothing else uses `BotAccount.name`, `operator_address` or the testkit re-exports. `ChainSettings` passes the same values in the same order. The changes to the access, external-effect and data-shape files are layout only, plus one comment in blockchain.rs. In a throwaway worktree I tested whether the `allow` attributes that were kept really have to stay. One contract item is not met: two of the three kept attributes could be removed without any behaviour change.",
+      "findings": [
+        {
+          "severity": "blocking",
+          "file": "backend/tests/testkit/mod.rs",
+          "line": 23,
+          "claim": "The contract lets an existing `allow` stay only where removing it would change behaviour. Two kept attributes can be removed with no behaviour change. First, the `#[allow(dead_code)]` on `impl TestApp`: its reason says each test binary uses a different subset of the helpers, but changing `mod testkit;` to `pub mod testkit;` in the six e2e files and deleting the attribute keeps clippy clean. Second, the `#[allow(clippy::too_many_arguments)]` on the private `OrderRepository::apply_trade_side_in_tx` (backend/src/domains/order/repo.rs:697, 8 arguments counting `self`, 2 callers): its reason says a struct would be a refactor beyond lint fixes, yet the contract asks for exactly that fix on the 9-argument constructor, and order/repo.rs is not one of the files limited to layout changes. (The one in blockchain.rs is defensible, since that file may only change layout.)",
+          "evidence": {
+            "command": "(scratch worktree) sed -i 's/^#\\[allow(dead_code)\\]$//' backend/tests/testkit/mod.rs; for f in backend/tests/e2e_*.rs; do sed -i 's/^mod testkit;/pub mod testkit;/' $f; done; cargo clippy --locked --workspace --all-targets -- -D warnings",
+            "output": "Finished `dev` profile [unoptimized + debuginfo] target(s) in 18.21s   (no warnings; git diff --stat: 7 files, 7 insertions, 7 deletions)",
+            "rerun": {
+              "exit": 2,
+              "output_tail": "/usr/bin/bash: -c: line 1: syntax error near unexpected token `sed'\n/usr/bin/bash: -c: line 1: `(scratch worktree) sed -i 's/^#\\[allow(dead_code)\\]$//' backend/tests/testkit/mod.rs; for f in backend/tests/e2e_*.rs; do sed -i 's/^mod testkit;/pub mod testkit;/' $f; done; cargo clippy --locked --workspace --all-targets -- -D warnings'"
+            },
+            "reproduced": false
+          },
+          "check": "Fail the check when any `#[allow(` in backend/** survives that is not on the person-approved list, for example by grepping against an allowlist file in CI.",
+          "id": "F1"
+        }
+      ]
+    }
+  ]
+}
