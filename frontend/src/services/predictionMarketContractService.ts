@@ -1,5 +1,6 @@
 // Prediction Market Contract Service (Backend-Routed Smart Contract Interactions)
 
+import { getAddress } from 'viem';
 import { AccountAbstractionService, addresses } from './accountAbstraction';
 import { api } from './api';
 import { Web3AuthService } from './web3AuthService';
@@ -72,7 +73,7 @@ export class PredictionMarketContractService {
       name: 'PredictionMarketExchange',
       version: '1',
       chainId: addresses.chainId,
-      verifyingContract: addresses.ctfExchange as `0x${string}`,
+      verifyingContract: getAddress(addresses.ctfExchange),
     };
   }
 

@@ -257,6 +257,15 @@ export interface ContractAddressesDTO {
 
 const API_BASE = '/api/v1';
 
+/** The message of a failed response's `ErrorResponse` body (`error`), or `fallback`. */
+async function errorMessage(res: Response, fallback: string): Promise<string> {
+  const body: unknown = await res.json().catch(() => null);
+  if (body === null || typeof body !== 'object') return fallback;
+  if ('error' in body && typeof body.error === 'string' && body.error !== '') return body.error;
+  if ('message' in body && typeof body.message === 'string' && body.message !== '') return body.message;
+  return fallback;
+}
+
 export const api = {
   async getContractAddresses(): Promise<ContractAddressesDTO> {
     const res = await fetch(`${API_BASE}/prediction-markets/addresses`);
@@ -374,8 +383,7 @@ export const api = {
       body: JSON.stringify({ signature, deadline }),
     });
     if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.error || err.message || 'Failed to cancel prediction order');
+      throw new Error(await errorMessage(res, 'Failed to cancel prediction order'));
     }
   },
 
@@ -396,8 +404,7 @@ export const api = {
       body: JSON.stringify({ recipient, amount, signature, deadline }),
     });
     if (!res.ok) {
-      const err = await res.json().catch(() => ({ message: res.statusText }));
-      throw new Error(err.error || err.message || 'Failed to request faucet tokens');
+      throw new Error(await errorMessage(res, res.statusText || 'Failed to request faucet tokens'));
     }
     return res.json();
   },

@@ -1,6 +1,7 @@
 use chrono::Utc;
+use parking_lot::Mutex;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tracing::info;
 use uuid::Uuid;
@@ -43,10 +44,10 @@ pub struct PredictionMarketService {
 }
 
 /// A recipient gets at most one faucet mint in this window.
-const FAUCET_COOLDOWN: Duration = Duration::from_secs(60);
+const FAUCET_COOLDOWN: Duration = Duration::from_mins(1);
 
 fn unix_now() -> u64 {
-    Utc::now().timestamp().max(0) as u64
+    u64::try_from(Utc::now().timestamp()).unwrap_or(0)
 }
 
 impl PredictionMarketService {
@@ -792,7 +793,7 @@ impl PredictionMarketService {
         let key = recipient.to_lowercase();
         let now = Instant::now();
         {
-            let mut last = self.faucet_last_mint.lock().unwrap();
+            let mut last = self.faucet_last_mint.lock();
             last.retain(|_, t| now.duration_since(*t) < FAUCET_COOLDOWN);
             if let Some(t) = last.get(&key) {
                 let left = FAUCET_COOLDOWN.saturating_sub(now.duration_since(*t));
@@ -806,7 +807,7 @@ impl PredictionMarketService {
         match self.mint_from_faucet(recipient, amount).await {
             Ok(res) => Ok(FaucetOutcome::Minted(res)),
             Err(e) => {
-                let mut last = self.faucet_last_mint.lock().unwrap();
+                let mut last = self.faucet_last_mint.lock();
                 if last.get(&key) == Some(&now) {
                     last.remove(&key);
                 }

@@ -313,16 +313,7 @@ pub fn sign_order_payload(
     let domain_separator = compute_domain_separator(chain_id, contract_bytes);
     let struct_hash = compute_order_struct_hash(order)?;
     let digest = compute_eip712_digest(domain_separator, struct_hash);
-
-    let (sig, recid) = signing_key
-        .sign_prehash_recoverable(&digest)
-        .map_err(|e| AppError::Internal(format!("Failed to sign EIP-712 digest: {}", e)))?;
-
-    let mut sig_bytes = [0u8; 65];
-    sig_bytes[0..64].copy_from_slice(&sig.to_bytes());
-    sig_bytes[64] = recid.to_byte() + 27;
-
-    Ok(format!("0x{}", hex::encode(sig_bytes)))
+    sign_digest(&digest, signing_key)
 }
 
 /// Longest a `CancelOrder` / `FaucetRequest` deadline may lie in the future, in seconds.
